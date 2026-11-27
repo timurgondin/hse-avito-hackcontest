@@ -287,8 +287,17 @@ def writer(j: Judge, k: str, hyps: list[Hypothesis], cfg: Config, tag: str) -> t
         blocks = [c for info, c in fenced(text) if info.startswith("py") or info == ""]
         codes = {h.idx: c for h, c in zip(hyps, blocks)}
     for h in hyps:
-        h.code = codes.get(h.idx, "")
+        h.code = _strip_label(codes.get(h.idx, ""))
     return usage, text
+
+
+def _strip_label(code: str) -> str:
+    """Модель иногда пишет метку («generator 1») первой строкой кода вместо заголовка: убираем её."""
+    lines = code.split("\n")
+    first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
+    if first is not None and re.fullmatch(r"\s*(?:#+\s*)?(?:gen|generator|генератор)[\s\d.:№]*", lines[first], re.I):
+        return "\n".join(lines[first + 1:])
+    return code
 
 
 def oneshot(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tuple[list[Hypothesis], dict, str]:
@@ -296,7 +305,10 @@ def oneshot(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tupl
     prompt = prompts.ONESHOT.format(**_ctx(j, k), memory=mem, n_hyp=cfg.n_hyp,
                                     reasoning=prompts.REASONING_COT if cfg.cot else prompts.REASONING_NONE)
     text, usage = llm.ask([{"role": "user", "content": prompt}], max_tokens=ONESHOT_TOKENS, tag=tag)
-    return parse_hypotheses(text, with_code=True)[: cfg.n_hyp], usage, text
+    hyps = parse_hypotheses(text, with_code=True)[: cfg.n_hyp]
+    for h in hyps:
+        h.code = _strip_label(h.code)
+    return hyps, usage, text
 
 
 # ----------------------------------------------------------------- раунд
