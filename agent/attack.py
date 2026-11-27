@@ -137,7 +137,8 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
             if res.dups >= 20 and res.dups > 3 * res.tests:
                 res.stop = "генератор повторяется"
                 break
-            batch = list(range(seed + 1, min(seed + 2 * workers, last) + 1))
+            size = 3 if seed < first_seed - 1 + 3 else 2 * workers  # первая пачка маленькая: повтор виден сразу
+            batch = list(range(seed + 1, min(seed + size, last) + 1))
             seed = batch[-1]
             stat_k = alive[0]
             for s, inp, err, verdicts in ex.map(lambda s: one(s, alive), batch):
