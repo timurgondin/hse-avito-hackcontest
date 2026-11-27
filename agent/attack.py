@@ -131,6 +131,9 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
             if res.tests >= 20 and res.verdicts.get("INVALID", 0) == res.tests:
                 res.stop = "все тесты невалидны"
                 break
+            if res.tests == 1 and res.dups >= 3:
+                res.stop = "генератор не зависит от seed"
+                break
             if res.dups >= 20 and res.dups > 3 * res.tests:
                 res.stop = "генератор повторяется"
                 break
@@ -190,13 +193,20 @@ def stress(j: Judge, broken: set, workdir: Path, *, tests: int, time_budget: flo
 # ----------------------------------------------------------------- LLM-шаги
 
 def _section(text: str, word: str) -> list[tuple[int, str]]:
-    """Разбивает ответ по заголовкам «### <word> N». [(N, тело)]."""
-    parts = re.split(rf"^\s*#{{2,4}}\s*{word}\s*(\d*)[^\n]*$", text, flags=re.M)
-    return [(int(parts[i]) if parts[i].isdigit() else (i + 1) // 2, parts[i + 1]) for i in range(1, len(parts) - 1, 2)]
+    """Разбивает ответ по заголовкам «### <word> N», «**<word> N**», «<word> N:», «### <word> для гипотезы N».
+    [(N, тело)]."""
+    head = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]*\**[ \t]*|\*\*[ \t]*|){word}\b[^\d\n]{{0,25}}(\d+)?[^\n]*$",
+                      re.M | re.I)
+    marks = list(head.finditer(text))
+    out = []
+    for i, m in enumerate(marks):
+        body = text[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(text)]
+        out.append((int(m.group(1)) if m.group(1) else i + 1, body))
+    return out
 
 
 def _field(body: str, name: str, allowed: tuple | None = None) -> str:
-    m = re.search(rf"{name}:\s*\**\s*`?([^\n`*]+)", body, re.I)
+    m = re.search(rf"\**{name}\**\s*:\s*\**\s*`?([^\n`*]+)", body, re.I)
     val = m.group(1).strip() if m else ""
     if allowed:
         low = val.lower()
@@ -210,6 +220,8 @@ def parse_hypotheses(text: str, with_code: bool) -> list[Hypothesis]:
         code = next((c for info, c in fenced(body) if info in ("python", "py", "python3", "")), "")
         if with_code and not code:
             continue
+        if not with_code and not re.search(r"(class|type|trigger)\**\s*:", body, re.I):
+            continue  # строка «Гипотеза ...» внутри рассуждений, а не заголовок
         hyps.append(Hypothesis(len(hyps) + 1, _field(body, "class", prompts.CLASSES) or "logic",
                                _field(body, "type", ("TLE", "WA", "RE")) or "WA", _field(body, "trigger"), code))
     if with_code and not hyps:  # формат не соблюдён: берём python-блоки, похожие на генераторы
@@ -232,6 +244,8 @@ def format_memory(results: list[dict], tl: float) -> str:
         else:
             v = ", ".join(f"{k} {c}" for k, c in r["verdicts"].items())
             msg = f"{head} → {r['tests']} тестов, вердикты [{v}]"
+            if r["tests"] <= 2 and r.get("dups", 0) >= 3:
+                msg += " (генератор печатал один и тот же тест при любом seed, гипотеза толком не проверена)"
             if r["type"] == "TLE" or r["cls"] == "tle":
                 msg += f"; максимум времени неправильного {r['max_cpu']:.2f} с (правильное {r['ref_cpu_at_max']:.2f} с) при TL {tl} с"
             if r["sample_ok"]:
@@ -317,7 +331,7 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
                     trust_wa=trust_wa, hyp=h, lock=lock, **p)
         rd = asdict(r)
         results.append(rd)
-        memory.append({key: rd[key] for key in ("cls", "type", "trigger", "tests", "verdicts", "gen_errors",
+        memory.append({key: rd[key] for key in ("cls", "type", "trigger", "tests", "dups", "verdicts", "gen_errors",
                                                 "gen_error", "sample_ok", "max_cpu", "ref_cpu_at_max",
                                                 "invalid_why", "bad_why")})
         verd = ", ".join(f"{v} {c}" for v, c in sorted(r.verdicts.items(), key=lambda x: -x[1]))

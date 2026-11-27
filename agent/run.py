@@ -219,7 +219,7 @@ def main(argv=None) -> int:
     ap.add_argument("--stress-time", type=float, default=60.0, help="секунд стресса на задачу")
     ap.add_argument("--budget", type=int, default=60000, help="токенов на задачу за запуск")
     ap.add_argument("--parallel", type=int, default=3, help="задач одновременно")
-    ap.add_argument("-j", "--workers", type=int, default=max(2, (os.cpu_count() or 4) // 3), help="потоков на прогон тестов")
+    ap.add_argument("-j", "--workers", type=int, default=0, help="потоков на прогон тестов (0 = ядра / число задач)")
     ap.add_argument("--no-stress", action="store_true")
     ap.add_argument("--no-cot", action="store_true")
     ap.add_argument("--no-experts", action="store_true")
@@ -227,7 +227,11 @@ def main(argv=None) -> int:
     ap.add_argument("--respec", action="store_true", help="перегенерировать validator/gen/checker")
     ap.add_argument("--no-cross", action="store_true", help="не проверять тесты на других решениях задачи")
     ap.add_argument("--no-save", action="store_true", help="не писать в found/")
-    return Agent(ap.parse_args(argv)).run()
+    a = ap.parse_args(argv)
+    if a.workers <= 0:  # ядра делим между одновременно идущими задачами
+        n_tasks = len(task_dirs(a.problems, a.tasks)) or 1
+        a.workers = max(2, (os.cpu_count() or 4) // min(a.parallel, n_tasks))
+    return Agent(a).run()
 
 
 if __name__ == "__main__":
