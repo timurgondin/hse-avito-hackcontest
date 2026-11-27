@@ -1,4 +1,3 @@
-
 """Судья: прогоняет тест через валидатор, эталон и неправильные решения и выносит вердикт.
 
 Запуск (из корня репы):
@@ -23,6 +22,7 @@
     INVALID         validator.py отверг тест
     BAD_TEST        эталон упал, вышел за TL или ML, значит тест, скорее всего, плохой
     CHECKER_ERROR   checker.py не принимает даже вывод эталона, его надо чинить
+    COMPILE_ERROR   неправильное решение не собралось у нас (эталон обязан собраться, иначе Judge() падает)
 
 Файлы задачи problems/N/:
     statement.md              первая строка: «Лимиты первого этапа: X секунды CPU, Y МиБ памяти.»
@@ -31,8 +31,8 @@
     validator.py  (необяз.)   читает тест из stdin; exit 0 = тест валиден, иначе причина в stderr
     checker.py    (необяз.)   def check(inp: str, out: str, ref: str) -> bool, если ответ неединственный
 
-Переменные окружения: CXX (по умолчанию g++; на macOS это clang, для него судья сам подставит
-заглушку bits/stdc++.h), JUDGE_PYTHON (интерпретатор для .py), JUDGE_BUILD (папка бинарников, в .gitignore).
+Переменные окружения: CXX (по умолчанию g++; на macOS сначала ищется gcc из Homebrew, g++-NN,
+а если его нет, то для clang есть режим совместимости), JUDGE_PYTHON (интерпретатор для .py), JUDGE_BUILD (папка бинарников, в .gitignore).
 run() потокобезопасен (без preexec_fn), так что стресс можно гонять через ThreadPoolExecutor.
 """
 from __future__ import annotations
@@ -44,6 +44,7 @@ import json
 import os
 import re
 import resource
+import shutil
 import signal
 import subprocess
 import sys
@@ -52,7 +53,23 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-CXX = os.environ.get("CXX", "g++")
+
+
+def _default_cxx() -> str:
+    """CXX из окружения; на маке ищем настоящий gcc из Homebrew (g++-15 и т.п.), потому что g++ там это clang."""
+    if os.environ.get("CXX"):
+        return os.environ["CXX"]
+    if sys.platform == "darwin":
+        for v in range(20, 9, -1):
+            if shutil.which(f"g++-{v}"):
+                return f"g++-{v}"
+    return "g++"
+
+
+CXX = _default_cxx()
+# Если компиляция упала (обычно это clang): -include всех std-заголовков, как транзитивно делает libstdc++,
+# и сужение типов в {...} как предупреждение, а не ошибка, как в gcc.
+CXX_COMPAT = ["-Wno-c++11-narrowing"]
 CXXFLAGS = ["-O2", "-std=c++17"]
 PYTHON = os.environ.get("JUDGE_PYTHON", sys.executable)
 BUILD = Path(os.environ.get("JUDGE_BUILD", "build"))
@@ -177,7 +194,9 @@ def limits(task: Path) -> tuple[float, float]:
             float(ml.group(1)) if ml else 256.0)
 
 
-# Apple clang (а на маке g++ это clang) не знает <bits/stdc++.h>; подсовываем свой, если компиляция упала на нём.
+# Apple clang (а на маке g++ это clang) не знает <bits/stdc++.h> и, в отличие от gcc, не подтягивает заголовки
+# транзитивно (INT_MAX без <climits> и т.п.). Если компиляция упала, повторяем с заглушкой bits/stdc++.h,
+# подключённой принудительно (-include): это ближе к поведению gcc в тест-системе.
 _BITS_STUB = "\n".join(f"#include <{h}>" for h in """
     algorithm any array atomic bitset cassert cctype cerrno cfloat charconv chrono cinttypes climits clocale
     cmath complex condition_variable csignal cstdarg cstddef cstdint cstdio cstdlib cstring ctime cwchar
@@ -189,12 +208,17 @@ _BITS_STUB = "\n".join(f"#include <{h}>" for h in """
 
 def _compile(src: Path, out: Path) -> subprocess.CompletedProcess:
     r = subprocess.run([CXX, *CXXFLAGS, "-o", str(out), str(src)], capture_output=True, text=True)
-    if r.returncode and "bits/stdc++.h" in r.stderr:
+    if r.returncode:
         stub = BUILD / "include" / "bits" / "stdc++.h"
         stub.parent.mkdir(parents=True, exist_ok=True)
         stub.write_text(_BITS_STUB)
-        r = subprocess.run([CXX, *CXXFLAGS, "-I", str(stub.parent.parent), "-o", str(out), str(src)],
-                           capture_output=True, text=True)
+        r2 = subprocess.run([CXX, *CXXFLAGS, *CXX_COMPAT, "-I", str(stub.parent.parent), "-include", str(stub),
+                             "-o", str(out), str(src)], capture_output=True, text=True)
+        if r2.returncode == 0:
+            print(f"[judge] {src.name}: собрал только в режиме совместимости с gcc ({CXX})", file=sys.stderr)
+            return r2
+        r2.stderr = f"{r.stderr}\n--- повтор с заглушкой заголовков ---\n{r2.stderr}"
+        return r2
     return r
 
 
@@ -238,7 +262,13 @@ class Judge:
             raise FileNotFoundError(f"{self.task}: нет {self.n}-correct.*")
         # компилируем всё сразу: потом run() можно гонять из нескольких потоков
         self.correct = command(srcs.pop("correct"))
-        self.wrong = {k: command(srcs[k]) for k in sorted(srcs, key=int)}
+        self.wrong, self.broken = {}, {}
+        for k in sorted(srcs, key=int):
+            try:
+                self.wrong[k] = command(srcs[k])
+            except RuntimeError as e:  # одно несобравшееся решение не должно ронять всю задачу
+                self.broken[k] = str(e)
+                print(f"[judge] {srcs[k].name} не собрался, пропускаю:\n{e}", file=sys.stderr)
         self.validator = self.task / "validator.py" if (self.task / "validator.py").exists() else None
         self.check = self._load_checker()
 
@@ -264,6 +294,10 @@ class Judge:
 
     def judge(self, inp: str, ks: list[str] | None = None) -> dict[str, Verdict]:
         ks = [str(k) for k in ks] if ks else list(self.wrong)
+        broken = {k: Verdict("COMPILE_ERROR", last_line(self.broken[k])) for k in ks if k in self.broken}
+        ks = [k for k in ks if k not in broken]
+        if not ks:
+            return broken
         valid, vmsg = self.validate(inp)
         if valid is False:
             return {k: Verdict("INVALID", vmsg, valid=False) for k in ks}
@@ -287,7 +321,7 @@ class Judge:
                 why = f"checker отверг вывод эталона {bad or ''}".strip()
                 return {k: Verdict("CHECKER_ERROR", why, ref_cpu=ref.cpu, valid=valid) for k in ks}
 
-        return {k: self._one(k, inp, ref, valid) for k in ks}
+        return {**broken, **{k: self._one(k, inp, ref, valid) for k in ks}}
 
     def _one(self, k: str, inp: str, ref: Run, valid: bool | None) -> Verdict:
         w = run(self.wrong[k], inp, self.tl * WRONG_TL)
