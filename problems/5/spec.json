@@ -1,0 +1,7 @@
+{
+ "multi": false,
+ "validator": true,
+ "gen": true,
+ "checker": false,
+ "problems": []
+}
