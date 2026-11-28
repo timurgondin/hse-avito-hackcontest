@@ -25,7 +25,7 @@ def build_dir(tmp_path_factory):
 @pytest.fixture
 def cli_repo(tmp_path, build_dir, monkeypatch):
     monkeypatch.setenv("JUDGE_BUILD", str(build_dir))
-    monkeypatch.setattr(s.judge, "BUILD", build_dir)
+    monkeypatch.setattr(s.sandbox, "BUILD", build_dir)
     return s.copy_repo(tmp_path / "repo")
 
 

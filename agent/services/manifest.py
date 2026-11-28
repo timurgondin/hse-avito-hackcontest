@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import Path
 
 VERSION = 1
@@ -60,3 +61,27 @@ def save(tests: dict[str, str], problems: Path = Path("problems")) -> None:
     ordered = {n: tests[n] for n in sorted(tests, key=key)}
     path(problems).write_text(json.dumps({"version": VERSION, "tests": ordered}, ensure_ascii=False, indent=2) + "\n",
                               encoding="utf-8")
+
+
+class CandidateManifest:
+    """Записывает проверенные агентом тесты, сохраняя статусы системы."""
+
+    def __init__(self, problems: Path):
+        self.problems = problems
+        self.tests = load(problems)
+        self.lock = threading.Lock()
+
+    def record_candidate(self, n: str, k: str, saved: str | None) -> None:
+        """Новый локальный взлом → candidate (accepted не понижаем)."""
+        if not saved:
+            return
+        name = f"{n}-{k}.in"
+        with self.lock:
+            if self.tests.get(name) == "accepted":
+                return
+            self.tests[name] = "candidate"
+            save(self.tests, self.problems)
+
+    def record_hacks(self, n: str, hacked: dict) -> None:
+        for k, details in hacked.items():
+            self.record_candidate(n, k, details.get("saved"))

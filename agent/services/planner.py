@@ -1,6 +1,8 @@
 """Выбор параметров прогона и учёт токенного бюджета."""
 from __future__ import annotations
 
+import threading
+
 from agent.config import Config
 
 
@@ -13,3 +15,28 @@ def route(cls: str, cfg: Config) -> dict:
     if cls in ("logic", "hash"):  # генератор сам ищет контрпример, каждый seed дорогой
         return {"max_tests": min(40, cfg.max_tests), "workers": cfg.workers, "time_budget": cfg.time_budget * 1.5}
     return {"max_tests": cfg.max_tests, "workers": cfg.workers, "time_budget": cfg.time_budget}
+
+
+class TokenBudget:
+    """Общий счётчик запросов и резервы для параллельных задач."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self.total_tokens = 0
+        self.reserved_tokens = 0
+        self.token_lock = threading.Lock()
+
+    def reserve(self, amount: int) -> bool:
+        """Резервирует токены под LLM-шаг; False, если общий бюджет запуска кончился."""
+        if not self.limit:
+            return True
+        with self.token_lock:
+            if self.total_tokens + self.reserved_tokens + amount > self.limit:
+                return False
+            self.reserved_tokens += amount
+            return True
+
+    def settle(self, reserved: int, used: int) -> None:
+        with self.token_lock:
+            self.reserved_tokens -= reserved
+            self.total_tokens += used

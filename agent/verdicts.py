@@ -16,7 +16,7 @@ import sys
 import time
 from pathlib import Path
 
-from agent import manifest
+from agent.services import manifest
 
 LOG = Path("runs") / "verdicts.jsonl"
 KINDS = {"ok": "accepted", "fail": "rejected", "invalid": "rejected"}

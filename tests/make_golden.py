@@ -25,7 +25,7 @@ def main():
     with TemporaryDirectory(prefix="contest-golden-") as tmp:
         root = Path(tmp)
         build = root / "build"
-        with patch.dict(os.environ, {"JUDGE_BUILD": str(build)}), patch.object(s.judge, "BUILD", build):
+        with patch.dict(os.environ, {"JUDGE_BUILD": str(build)}), patch.object(s.sandbox, "BUILD", build):
             cwd = s.copy_repo(root / "cli")
             write_prompts("raw", s.raw_prompts())
             write_prompts("rendered", s.rendered_prompts())

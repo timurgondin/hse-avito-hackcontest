@@ -15,7 +15,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-from agent import manifest
+from agent.services import manifest
 from agent.judge import input_limit
 
 

@@ -1,23 +1,7 @@
-"""Агент целиком, одна команда:
+"""Оркестрация Spec, стресса и раундов по задачам, учёт результатов и CLI.
 
-    python -m agent.run                        # все задачи из problems/
-    python -m agent.run --tasks 4 7            # только задачи 4 и 7
-    python -m agent.run --rounds 5             # больше раундов (считается суммарно по всем запускам)
-
-Флаги для экспериментов (выключают приёмы по одному):
-    --no-stress   без фазы 0          --no-cot      без рассуждений Аналитика
-    --no-experts  Writer без приёмов экспертов    --critic    дополнительная проверка гипотез вторым LLM-шагом
-    --no-repair   не чинить генератор по телеметрии    --oneshot Аналитик и Writer одним запросом
-    --rounds 1    без обратной связи (Reflexion)
-
-Фазы (обход «вширь», чтобы дешёвые взломы появлялись раньше):
-  0. на каждую задачу: Spec-агент (validator, gen, checker; кэш в problems/N/), перепроверка found/,
-     стресс генератором gen.py против всех решений, 0 токенов
-  1..R. раунд r для каждой невзломанной пары всех задач: Аналитик → Writer → судья →
-     при необходимости один ремонт генератора по телеметрии → память. `--critic` добавляет проверку гипотез.
-Задачи обрабатываются параллельно (--parallel), пары внутри задачи по очереди.
-Память раундов: runs/memory/N-K.json. После остановки по квоте повторный запуск продолжит с того же места.
-Лог: runs/agent-<время>/log.jsonl, ответы модели и генераторы в папках пар.
+В раунде роутер выбирает параметры прогона по классу гипотезы.
+Последовательность запросов и проверок задана в strategies/targeted.py.
 """
 from __future__ import annotations
 
@@ -31,25 +15,18 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from agent import llm, manifest
+from agent import llm
+from agent.services import manifest
 from agent.agents import spec
 from agent.strategies.stress import stress
 from agent.strategies.targeted import round_
 from agent.config import DEFAULT_TOTAL_BUDGET, ROUND_TOKEN_RESERVE, SPEC_TOKEN_RESERVE, Config
 from agent.judge import Judge
 from agent.problem import task_dirs
-
-MEMORY_DIR = Path("runs") / "memory"
-
-
-def load_mem(name: str) -> dict:
-    f = MEMORY_DIR / f"{name}.json"
-    return json.loads(f.read_text()) if f.exists() else {}
-
-
-def save_mem(name: str, data: dict) -> None:
-    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
-    (MEMORY_DIR / f"{name}.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
+from agent.reporting import format_table
+from agent.services.found import recheck_found
+from agent.services.memory import load_mem, save_mem
+from agent.services.planner import TokenBudget
 
 
 class Agent:
@@ -59,8 +36,7 @@ class Agent:
                                  max_tests=a.tests, time_budget=a.time, workers=a.workers,
                                  save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
                                  critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit)
-        self.submission = manifest.load(a.problems)
-        self.manifest_lock = threading.Lock()
+        self.submission = manifest.CandidateManifest(a.problems)
         self.rundir = Path("runs") / f"agent-{time.strftime('%Y%m%d-%H%M%S')}"
         self.rundir.mkdir(parents=True)
         self.logf = (self.rundir / "log.jsonl").open("w")
@@ -73,9 +49,7 @@ class Agent:
         self.overwrite_found: dict[str, set[str]] = {}
         self.fresh_memory: set[tuple[str, str]] = set()
         self.tokens: dict[str, int] = {}
-        self.total_tokens = 0
-        self.reserved_tokens = 0
-        self.token_lock = threading.Lock()
+        self.token_budget = TokenBudget(a.total_budget)
         self.status: dict[tuple[str, str], str] = {}
         self.stats: dict[str, list[int]] = {}  # класс гипотезы -> [проверено, взломало цель]
         self.checker_errors: dict[str, int] = {}  # задача -> сколько раз checker отверг вывод эталона
@@ -93,35 +67,6 @@ class Agent:
         """Пара входит в --pairs (без --pairs входят все)."""
         return not self.a.pairs or f"{n}-{k}" in self.a.pairs
 
-    def record_candidate(self, n: str, k: str, saved: str | None) -> None:
-        """Новый локальный взлом → candidate (accepted не понижаем)."""
-        if not saved:
-            return
-        name = f"{n}-{k}.in"
-        with self.manifest_lock:
-            if self.submission.get(name) == "accepted":
-                return
-            self.submission[name] = "candidate"
-            manifest.save(self.submission, self.a.problems)
-
-    def record_hacks(self, n: str, hacked: dict) -> None:
-        for k, details in hacked.items():
-            self.record_candidate(n, k, details.get("saved"))
-
-    def reserve_tokens(self, amount: int) -> bool:
-        """Резервирует токены под LLM-шаг; False, если общий бюджет запуска кончился."""
-        if not self.a.total_budget:
-            return True
-        with self.token_lock:
-            if self.total_tokens + self.reserved_tokens + amount > self.a.total_budget:
-                return False
-            self.reserved_tokens += amount
-            return True
-
-    def settle_tokens(self, reserved: int, used: int) -> None:
-        with self.token_lock:
-            self.reserved_tokens -= reserved
-            self.total_tokens += used
 
     def mark(self, n: str, before: set, attacker: str | None, how: dict) -> None:
         for x in self.broken[n] - before:
@@ -134,23 +79,23 @@ class Agent:
     def prepare(self, task: Path) -> None:
         n, a = task.name, self.a
         spec_reserve = 0 if (task / "spec.json").exists() and not a.respec else a.spec_reserve
-        if spec_reserve and not self.reserve_tokens(spec_reserve):
+        if spec_reserve and not self.token_budget.reserve(spec_reserve):
             self.log(f"[{n}] общий бюджет не оставляет резерва на Spec-фазу")
             self.event(kind="global_budget", task=n, phase="spec")
             return
         try:
             sp = spec.build(task, force=a.respec, log=self.log)
         except llm.QuotaError as e:
-            self.settle_tokens(spec_reserve, 0)
+            self.token_budget.settle(spec_reserve, 0)
             self.log(f"[{n}] квота исчерпана на spec: {e}")
             self.stop.set()
             return
         except Exception as e:  # noqa: BLE001
-            self.settle_tokens(spec_reserve, 0)
+            self.token_budget.settle(spec_reserve, 0)
             self.log(f"[{n}] Spec-фаза завершилась ошибкой: {type(e).__name__}: {e}")
             self.event(kind="spec_error", task=n, error=f"{type(e).__name__}: {e}"[:500])
             return
-        self.settle_tokens(spec_reserve, sp["tokens"])
+        self.token_budget.settle(spec_reserve, sp["tokens"])
         self.tokens[n] = sp["tokens"]
         self.event(kind="spec", task=n, **sp)
         try:
@@ -166,39 +111,9 @@ class Agent:
         self.overwrite_found[n] = set(targets) if a.retry_found else set()
         if a.fresh_memory:  # старые логи остаются, но рассуждение LLM по этим парам начинается заново
             self.fresh_memory.update((n, k) for k in targets)
-        for k in targets:
-            f = task / "found" / f"{n}-{k}.in"
-            status = manifest.status_of(f, self.submission) or "untracked"  # новый тест после отказа = candidate
-            # Статусы в problems/submission.json: accepted — засчитан системой, candidate — наш проверенный взлом,
-            # ещё не сдан или без вердикта, rejected — система отвергла (тест уже переименован verdicts.py).
-            if a.retry_found:
-                if f.exists():
-                    self.log(f"[{n}-{k}] found/{f.name}: статус {status}, --retry-found: атакуем заново")
-                self.fresh_memory.add((n, k))
-                continue
-            if status == "rejected":
-                self.fresh_memory.add((n, k))  # прошлые рассуждения привели к отвергнутому тесту
-                if f.exists():
-                    self.overwrite_found[n].add(k)
-                continue
-            if status == "accepted":
-                # Вердикт системы главнее нашего судьи: пару не перепроверяем и тест не трогаем.
-                broken.add(k)
-                self.status[(n, k)] = "было"
-                if not f.exists():
-                    self.log(f"[{n}-{k}] accepted, но found/{f.name} нет: верни файл, иначе pack его не соберёт")
-                continue
-            if not f.exists():
-                continue
-            v = j.judge(f.read_bytes().decode(), [k])[k]
-            if v.hack:  # candidate или тест без статуса: закрывает пару, пока система не сказала иначе
-                broken.add(k)
-                self.status[(n, k)] = "было"
-                self.record_candidate(n, k, str(f))
-            else:
-                f.rename(f.with_name(f.name + ".bad"))
-                self.log(f"[{n}] found/{f.name}: теперь {v.verdict} ({v.why[:80]}), переименовал в .bad")
-                self.fresh_memory.add((n, k))
+        recheck_found(j, targets, self.submission, retry_found=a.retry_found, broken=broken,
+                      fresh_memory=self.fresh_memory, overwrite_found=self.overwrite_found[n],
+                      status_by_pair=self.status, log=self.log)
         for k in j.broken:
             if not self.wanted(n, k):
                 continue
@@ -217,7 +132,7 @@ class Agent:
                 self.trust_wa[n] = False  # checker ошибается: дальше в этом запуске берём только RE/TLE
             save_mem(f"{n}-stress", {"seeds": st.get("seeds", 0) + r.tests + r.dups + r.gen_errors})
             self.event(kind="stress", task=n, result=r.__dict__)
-            self.record_hacks(n, r.hacked)
+            self.submission.record_hacks(n, r.hacked)
             self.mark(n, before, None, {x: d["verdict"] for x, d in r.hacked.items()})
 
     # ---------- раунды
@@ -251,7 +166,7 @@ class Agent:
             memory = mem.get("memory", [])
             if any(item.get("verdicts", {}).get("CHECKER_ERROR", 0) for item in memory):
                 self.trust_wa[n] = False
-            if not self.reserve_tokens(a.round_reserve):
+            if not self.token_budget.reserve(a.round_reserve):
                 self.status[(n, k)] = "общий бюджет"
                 self.event(kind="global_budget", task=n, k=k, phase="round")
                 continue
@@ -261,24 +176,24 @@ class Agent:
                                     self.trust_wa[n], self.locks[n], others=targets,
                                     force_save=self.overwrite_found[n], log=self.log)
             except llm.QuotaError as e:
-                self.settle_tokens(a.round_reserve, 0)
+                self.token_budget.settle(a.round_reserve, 0)
                 self.log(f"[{n}-{k}] квота исчерпана: {e}")
                 self.event(kind="quota", task=n, k=k)
                 self.stop.set()
                 return
             except Exception as e:  # noqa: BLE001
-                self.settle_tokens(a.round_reserve, 0)
+                self.token_budget.settle(a.round_reserve, 0)
                 self.status[(n, k)] = "ошибка"
                 self.log(f"[{n}-{k}] раунд завершился ошибкой: {type(e).__name__}: {e}")
                 self.event(kind="round_error", task=n, k=k, error=f"{type(e).__name__}: {e}"[:500])
                 continue
-            self.settle_tokens(a.round_reserve, rec["tokens"])
+            self.token_budget.settle(a.round_reserve, rec["tokens"])
             self.tokens[n] += rec["tokens"]
             save_mem(f"{n}-{k}", {"rounds": done + 1, "memory": memory,
                                   "tokens": mem.get("tokens", 0) + rec["tokens"]})
             self.event(kind="round", **rec)
             for result in rec["results"]:
-                self.record_hacks(n, result["hacked"])
+                self.submission.record_hacks(n, result["hacked"])
             for r in rec["results"]:
                 if r["verdicts"].get("CHECKER_ERROR"):
                     self.checker_errors[n] = self.checker_errors.get(n, 0) + r["verdicts"]["CHECKER_ERROR"]
@@ -292,21 +207,8 @@ class Agent:
                 self.status[(n, k)] = f"r{done + 1}"
 
     def table(self, title: str) -> None:
-        ks = sorted({k for _, k in self.status} | {k for n, j in self.judges.items() for k in j.wrong if self.wanted(n, k)}, key=int)
-        lines = [f"\n== {title}", "задача " + "".join(f"{k:>8}" for k in ks)]
-        for n in sorted(self.judges, key=lambda s: int(s) if s.isdigit() else 0):
-            cells = []
-            for k in ks:
-                st = self.status.get((n, k), "")
-                cells.append(st if st else ("·" if k in self.judges[n].wrong and self.wanted(n, k) else ""))
-            lines.append(f"{n:<7}" + "".join(f"{c:>8}" for c in cells))
-        broken = sum(len(b) for b in self.broken.values())
-        pairs = sum(sum(self.wanted(n, k) for k in j.wrong) + sum(self.wanted(n, k) for k in j.broken)
-                    for n, j in self.judges.items())
-        budget = f" / {a.total_budget}" if (a := self.a).total_budget else ""
-        lines.append(f"взломано {broken}/{pairs}; токенов {self.total_tokens}{budget}. "
-                     f"WA/RE/TLE = найдено сейчас (* попутно), было = из found/, rN = держится после N раундов")
-        self.log("\n".join(lines))
+        self.log(format_table(title, self.judges, self.status, self.broken, self.wanted,
+                              self.token_budget.total_tokens, self.a.total_budget))
 
     def run(self) -> int:
         a = self.a
@@ -328,7 +230,7 @@ class Agent:
                      f"проверь вердиктом системы; стоит перегенерировать: --tasks {n} --respec")
         self.log(f"Время {round((time.time() - t0) / 60, 1)} мин. Лог: {self.rundir}/log.jsonl. "
                  f"Сдать: python -m agent.pack и загрузить submit.zip")
-        self.event(kind="summary", tokens=self.tokens, total_tokens=self.total_tokens, stats=self.stats,
+        self.event(kind="summary", tokens=self.tokens, total_tokens=self.token_budget.total_tokens, stats=self.stats,
                    quota_hit=self.stop.is_set(), checker_errors=self.checker_errors,
                    minutes=round((time.time() - t0) / 60, 1),
                    status={f"{n}-{k}": v for (n, k), v in self.status.items()})
@@ -338,8 +240,8 @@ class Agent:
         return 0
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="Агент для поиска контртестов")
+def main(argv=None, *, prog=None) -> int:
+    ap = argparse.ArgumentParser(prog=prog, description="Агент для поиска контртестов")
     ap.add_argument("--problems", type=Path, default=Path("problems"))
     ap.add_argument("--tasks", nargs="+", help="номера задач (по умолчанию все)")
     ap.add_argument("--pairs", nargs="+", metavar="N-K",
