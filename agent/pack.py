@@ -23,7 +23,7 @@ def choose(files: list[Path], statuses: dict[str, str], accepted_only: bool) -> 
     """(что кладём, почему остальное не кладём)."""
     keep, skipped = [], []
     for f in files:
-        st = statuses.get(f.name, "без статуса")
+        st = manifest.status_of(f, statuses) or "без статуса"
         if st == "rejected" or (accepted_only and st != "accepted"):
             skipped.append(f"{f.name}={st}")
         else:
@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
             z.write(f, arcname=f.name)
     by = {}
     for f in files:
-        by.setdefault(statuses.get(f.name, "без статуса"), []).append(f.name[:-3])
+        by.setdefault(manifest.status_of(f, statuses) or "без статуса", []).append(f.name[:-3])
     print(f"{out}: {len(files)} тест(ов). " + "; ".join(f"{st} {len(v)}: {' '.join(v)}" for st, v in sorted(by.items())))
     if skipped:
         print(f"Не включены: {' '.join(skipped)}")

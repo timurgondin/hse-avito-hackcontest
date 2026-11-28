@@ -44,6 +44,18 @@ def load(problems: Path = Path("problems")) -> dict[str, str]:
     return dict(tests)
 
 
+def status_of(f: Path, tests: dict[str, str]) -> str:
+    """Статус файла found/N-K.in ("" — нет записи). rejected относится к старому тесту: verdicts.py переименовал его
+    в .fail / .invalid. Новый файл на том же месте, не совпадающий с отвергнутым, — это candidate."""
+    st = tests.get(f.name, "")
+    if st == "rejected" and f.exists():
+        data = f.read_bytes()
+        if not any(g.exists() and g.read_bytes() == data for g in (f.with_name(f.name + ".fail"),
+                                                                     f.with_name(f.name + ".invalid"))):
+            return "candidate"
+    return st
+
+
 def save(tests: dict[str, str], problems: Path = Path("problems")) -> None:
     ordered = {n: tests[n] for n in sorted(tests, key=key)}
     path(problems).write_text(json.dumps({"version": VERSION, "tests": ordered}, ensure_ascii=False, indent=2) + "\n",

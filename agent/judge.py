@@ -108,6 +108,11 @@ _PYTHON_BOOTSTRAP = "\n".join((
 WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; TLE, если CPU >= 0.9 от этого
 CORRECT_TL = 3.0       # эталону даём 3*TL на всякий случай, но тест годен, только если он уложился в TL
 TLE_REF_MAX = 0.5      # TLE засчитываем, только если эталон уложился в 0.5*TL: наша машина может быть быстрее
+# TLE, если CPU неправильного решения больше TL * TLE_MARGIN (и эталон быстрый). Раньше ждали 0.9 * 1.5 * TL:
+# машина команды быстрее сервера, и почти-TLE терялись (9-3: 2.03–2.21 с при TL 2 с). Посылка бесплатная:
+# если система не подтвердит, `verdicts fail` откроет пару заново. Пары, которые ломаются только по времени
+# и у нас не дотягивают до TL, можно атаковать смелее: JUDGE_TLE_MARGIN=0.6 python -m agent.run --pairs 2-5
+TLE_MARGIN = float(os.environ.get("JUDGE_TLE_MARGIN", "1.0"))
 VALIDATOR_TIMEOUT = 10.0
 OUT_LIMIT = 64 * 2**20  # больше 64 МиБ вывода: снимаем решение (OLE), чтобы не забить диск
 HACKS = {"WA", "RE", "TLE"}
@@ -382,12 +387,12 @@ class Judge:
         v = Verdict("OK", cpu=round(w.cpu, 3), mem_mb=mem, ref_cpu=round(ref.cpu, 3), valid=valid)
 
         if w.status == "TLE":
-            if w.cpu < self.tl * WRONG_TL * 0.9:
+            if w.cpu <= self.tl * TLE_MARGIN:
                 v.verdict, v.why = "UNSURE", f"сняли по стене, но CPU всего {w.cpu:.2f} с: машина перегружена?"
             elif ref.cpu > self.tl * TLE_REF_MAX:
                 v.verdict, v.why = "UNSURE", f"TLE, но эталон тоже небыстрый ({ref.cpu:.2f} с)"
             else:
-                v.verdict = "TLE"
+                v.verdict, v.why = "TLE", f"сняли по времени, CPU {w.cpu:.2f} с при TL {self.tl} с"
             return v
         if w.status == "OLE":
             v.verdict, v.why = "UNSURE", f"вывод больше {OUT_LIMIT >> 20} МиБ, сняли (OLE)"
@@ -410,8 +415,10 @@ class Judge:
         if not ok:
             v.verdict = "WA"  # даже если CPU > TL: в системе будет WA или TLE, и то и другое взлом
             v.why = v.why or f"ждали «{ref.out.strip()[:60]}», получили «{w.out.strip()[:60]}»"
-        elif w.cpu > self.tl:
-            v.verdict, v.why = "UNSURE", f"ответ верный, но CPU {w.cpu:.2f} с > TL: увеличь тест"
+        elif w.cpu > self.tl * TLE_MARGIN and ref.cpu <= self.tl * TLE_REF_MAX:
+            v.verdict, v.why = "TLE", f"ответ верный, но CPU {w.cpu:.2f} с > {TLE_MARGIN:g} × TL {self.tl} с"
+        elif w.cpu > self.tl * TLE_MARGIN:
+            v.verdict, v.why = "UNSURE", f"CPU {w.cpu:.2f} с > TL, но эталон тоже небыстрый ({ref.cpu:.2f} с)"
         return v
 
     def save(self, k: str, inp: str, force: bool = False) -> Path | None:

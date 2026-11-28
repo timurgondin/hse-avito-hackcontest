@@ -95,10 +95,6 @@ class Agent:
         """Пара входит в --pairs (без --pairs входят все)."""
         return not self.a.pairs or f"{n}-{k}" in self.a.pairs
 
-    def submission_status(self, n: str, k: str) -> str:
-        # Нет в manifest: не сдавали. Это не rejected, историю LLM не сбрасываем.
-        return self.submission.get(f"{n}-{k}.in", "untracked")
-
     def record_candidate(self, n: str, k: str, saved: str | None) -> None:
         """Новый локальный взлом → candidate (accepted не понижаем)."""
         if not saved:
@@ -174,7 +170,7 @@ class Agent:
             self.fresh_memory.update((n, k) for k in targets)
         for k in targets:
             f = task / "found" / f"{n}-{k}.in"
-            status = self.submission_status(n, k)
+            status = manifest.status_of(f, self.submission) or "untracked"  # новый тест после отказа = candidate
             # Статусы в problems/submission.json: accepted — засчитан системой, candidate — наш проверенный взлом,
             # ещё не сдан или без вердикта, rejected — система отвергла (тест уже переименован verdicts.py).
             if a.retry_found:
