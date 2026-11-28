@@ -1,2 +1,4 @@
 {"ts": 1795854172, "pair": "3-3", "verdict": "fail", "test_sha1": "38933adf872c"}
 {"ts": 1795854172, "pair": "3-5", "verdict": "fail", "test_sha1": "38933adf872c"}
+{"ts": 1795861261, "pair": "3-2", "verdict": "fail", "test_sha1": "da64eed2e9b4"}
+{"ts": 1795861261, "pair": "9-3", "verdict": "fail", "test_sha1": "7be8be77aa1a"}
