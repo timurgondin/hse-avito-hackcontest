@@ -1,0 +1,255 @@
+{
+  "3": {
+    "calls": [],
+    "events": [
+      {
+        "keys": [
+          "budget",
+          "critic",
+          "fresh_memory",
+          "hyp",
+          "kind",
+          "no_cot",
+          "no_critic",
+          "no_cross",
+          "no_experts",
+          "no_repair",
+          "no_save",
+          "no_stress",
+          "oneshot",
+          "pairs",
+          "parallel",
+          "problems",
+          "repair_limit",
+          "respec",
+          "retry_found",
+          "round_reserve",
+          "rounds",
+          "spec_reserve",
+          "stress_tests",
+          "stress_time",
+          "tasks",
+          "tests",
+          "time",
+          "total_budget",
+          "ts",
+          "workers"
+        ],
+        "kind": "config"
+      },
+      {
+        "keys": [
+          "cached",
+          "checker",
+          "gen",
+          "kind",
+          "multi",
+          "problems",
+          "task",
+          "tokens",
+          "ts",
+          "validator"
+        ],
+        "kind": "spec"
+      },
+      {
+        "keys": [
+          "kind",
+          "result",
+          "task",
+          "ts"
+        ],
+        "kind": "stress"
+      },
+      {
+        "keys": [
+          "checker_errors",
+          "kind",
+          "minutes",
+          "quota_hit",
+          "stats",
+          "status",
+          "tokens",
+          "total_tokens",
+          "ts"
+        ],
+        "kind": "summary"
+      }
+    ],
+    "returncode": 0
+  },
+  "4": {
+    "calls": [],
+    "events": [
+      {
+        "keys": [
+          "budget",
+          "critic",
+          "fresh_memory",
+          "hyp",
+          "kind",
+          "no_cot",
+          "no_critic",
+          "no_cross",
+          "no_experts",
+          "no_repair",
+          "no_save",
+          "no_stress",
+          "oneshot",
+          "pairs",
+          "parallel",
+          "problems",
+          "repair_limit",
+          "respec",
+          "retry_found",
+          "round_reserve",
+          "rounds",
+          "spec_reserve",
+          "stress_tests",
+          "stress_time",
+          "tasks",
+          "tests",
+          "time",
+          "total_budget",
+          "ts",
+          "workers"
+        ],
+        "kind": "config"
+      },
+      {
+        "keys": [
+          "cached",
+          "checker",
+          "gen",
+          "kind",
+          "multi",
+          "problems",
+          "task",
+          "tokens",
+          "ts",
+          "validator"
+        ],
+        "kind": "spec"
+      },
+      {
+        "keys": [
+          "checker_errors",
+          "kind",
+          "minutes",
+          "quota_hit",
+          "stats",
+          "status",
+          "tokens",
+          "total_tokens",
+          "ts"
+        ],
+        "kind": "summary"
+      }
+    ],
+    "returncode": 0
+  },
+  "replay": {
+    "calls": [
+      {
+        "max_tokens": 1400,
+        "tag": "analyst 3-2 r1"
+      },
+      {
+        "max_tokens": 1500,
+        "tag": "writer 3-2 r1 h1"
+      },
+      {
+        "max_tokens": 1100,
+        "tag": "repair 3-2 r1 h1"
+      }
+    ],
+    "events": [
+      {
+        "keys": [
+          "budget",
+          "critic",
+          "fresh_memory",
+          "hyp",
+          "kind",
+          "no_cot",
+          "no_critic",
+          "no_cross",
+          "no_experts",
+          "no_repair",
+          "no_save",
+          "no_stress",
+          "oneshot",
+          "pairs",
+          "parallel",
+          "problems",
+          "repair_limit",
+          "respec",
+          "retry_found",
+          "round_reserve",
+          "rounds",
+          "spec_reserve",
+          "stress_tests",
+          "stress_time",
+          "tasks",
+          "tests",
+          "time",
+          "total_budget",
+          "ts",
+          "workers"
+        ],
+        "kind": "config"
+      },
+      {
+        "keys": [
+          "cached",
+          "checker",
+          "gen",
+          "kind",
+          "multi",
+          "problems",
+          "task",
+          "tokens",
+          "ts",
+          "validator"
+        ],
+        "kind": "spec"
+      },
+      {
+        "keys": [
+          "cot",
+          "critic",
+          "experts",
+          "hacked",
+          "hypotheses",
+          "k",
+          "kind",
+          "mode",
+          "repair",
+          "repair_limit",
+          "results",
+          "round",
+          "seconds",
+          "task",
+          "tokens",
+          "ts"
+        ],
+        "kind": "round"
+      },
+      {
+        "keys": [
+          "checker_errors",
+          "kind",
+          "minutes",
+          "quota_hit",
+          "stats",
+          "status",
+          "tokens",
+          "total_tokens",
+          "ts"
+        ],
+        "kind": "summary"
+      }
+    ],
+    "returncode": 0
+  }
+}
