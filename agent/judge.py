@@ -71,8 +71,39 @@ CXX = _default_cxx()
 # и сужение типов в {...} как предупреждение, а не ошибка, как в gcc.
 CXX_COMPAT = ["-Wno-c++11-narrowing"]
 CXXFLAGS = ["-O2", "-std=c++17"]
-PYTHON = os.environ.get("JUDGE_PYTHON", sys.executable)
+
+
+def _default_python() -> str:
+    """Pick the contest-era interpreter when the active venv is too old."""
+    if os.environ.get("JUDGE_PYTHON"):
+        return os.environ["JUDGE_PYTHON"]
+    if hasattr(sys, "set_int_max_str_digits"):
+        return sys.executable
+    # Python 3.11 applies the same decimal-conversion limits as the supplied
+    # solutions expect.  This matters for task 9: Python 3.9 would otherwise
+    # accept 4301-digit inputs that the intended runtime rejects.
+    return shutil.which("python3.11") or sys.executable
+
+
+PYTHON = _default_python()
 BUILD = Path(os.environ.get("JUDGE_BUILD", "build"))
+
+# ``sys.set_int_max_str_digits`` exists only from Python 3.10.  Some bundled
+# reference solutions legitimately use it because the task allows 5000-digit
+# integers, while the local virtual environment can still be Python 3.9 (where
+# conversion has no such limit).  Execute Python submissions through this tiny
+# bootstrap so the same source remains runnable on both interpreters.  On
+# modern Python it is deliberately a no-op and preserves the solution's own
+# requested limit.
+_PYTHON_BOOTSTRAP = "\n".join((
+    "import os, runpy, sys",
+    "if not hasattr(sys, 'set_int_max_str_digits'):",
+    "    sys.set_int_max_str_digits = lambda _limit: None",
+    "_path = sys.argv[1]",
+    "sys.argv = [_path, *sys.argv[2:]]",
+    "sys.path.insert(0, os.path.dirname(_path))",
+    "runpy.run_path(_path, run_name='__main__')",
+))
 
 WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; TLE, если CPU >= 0.9 от этого
 CORRECT_TL = 3.0       # эталону даём 3*TL на всякий случай, но тест годен, только если он уложился в TL
@@ -145,13 +176,13 @@ class Verdict:
         return self.verdict in HACKS
 
 
-def run(cmd: list[str], inp: str, timeout: float) -> Run:
+def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None = None) -> Run:
     """Запускает процесс и меряет CPU и память именно этого ребёнка (через wait4)."""
     with tempfile.TemporaryFile() as fin, tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
         fin.write(inp.encode())
         fin.seek(0)
         t0 = time.perf_counter()
-        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr)  # файлы, а не PIPE: без дедлоков
+        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=env)  # файлы, а не PIPE: без дедлоков
         killed, delay, hwm = "", 0.0005, None
         while True:
             pid, status, ru = os.wait4(p.pid, os.WNOHANG)
@@ -194,6 +225,29 @@ def limits(task: Path) -> tuple[float, float]:
             float(ml.group(1)) if ml else 256.0)
 
 
+def input_limit_bytes(task: Path) -> int | None:
+    """Extract an explicitly stated input-file-size cap, if the statement has one.
+
+    A generated testcase must obey file-size restrictions too.  We intentionally
+    recognise only the unambiguous wording "input size does not exceed X unit";
+    anything else remains the validator's responsibility.
+    """
+    text = (task / "statement.md").read_text(encoding="utf-8")
+    m = re.search(r"(?:размер|объ[её]м)\s+вход(?:а|ных\s+данных)?\s+не\s+превышает\s*"
+                  r"([\d.,]+)\s*(байт(?:ов)?|[кk](?:и)?[бb]|[мm](?:и)?[бb])", text, re.I)
+    if not m:
+        return None
+    value = float(m.group(1).replace(",", "."))
+    unit = m.group(2).lower()
+    if unit.startswith("байт"):
+        scale = 1
+    elif "и" in unit or "ib" in unit:
+        scale = 1024 if unit.startswith(("к", "k")) else 1024**2
+    else:
+        scale = 1000 if unit.startswith(("к", "k")) else 1000**2
+    return int(value * scale)
+
+
 # Apple clang (а на маке g++ это clang) не знает <bits/stdc++.h> и, в отличие от gcc, не подтягивает заголовки
 # транзитивно (INT_MAX без <climits> и т.п.). Если компиляция упала, повторяем с заглушкой bits/stdc++.h,
 # подключённой принудительно (-include): это ближе к поведению gcc в тест-системе.
@@ -224,7 +278,7 @@ def _compile(src: Path, out: Path) -> subprocess.CompletedProcess:
 
 def command(src: Path) -> list[str]:
     if src.suffix == ".py":
-        return [PYTHON, str(src.resolve())]
+        return [PYTHON, "-c", _PYTHON_BOOTSTRAP, str(src.resolve())]
     if src.suffix in (".cpp", ".cc", ".cxx"):
         BUILD.mkdir(exist_ok=True)
         digest = hashlib.sha1(src.read_bytes() + " ".join([CXX, *CXXFLAGS]).encode()).hexdigest()[:10]
@@ -253,6 +307,7 @@ class Judge:
         self.task = Path(task)
         self.n = self.task.name
         self.tl, self.ml = limits(self.task)
+        self.input_limit = input_limit_bytes(self.task)
         srcs = {}
         for f in sorted(self.task.glob(f"{self.n}-*.*")):
             m = re.fullmatch(rf"{re.escape(self.n)}-(correct|\d+)\.(py|cpp|cc|cxx)", f.name)
@@ -282,9 +337,16 @@ class Judge:
         return mod.check
 
     def validate(self, inp: str) -> tuple[bool | None, str]:
+        if self.input_limit is not None and len(inp.encode()) > self.input_limit:
+            return False, f"input size {len(inp.encode())} bytes exceeds {self.input_limit} bytes"
         if not self.validator:
             return None, ""
-        r = run([PYTHON, str(self.validator.resolve())], inp, VALIDATOR_TIMEOUT)
+        # Python 3.11 limits decimal-to-int conversion to 4300 digits by
+        # default.  A validator must be able to parse every input explicitly
+        # allowed by the statement (some tasks allow 5000 digits), so lift the
+        # interpreter safety limit only for this test-infrastructure process.
+        validator_env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+        r = run([PYTHON, str(self.validator.resolve())], inp, VALIDATOR_TIMEOUT, env=validator_env)
         if r.status == "TLE":
             return False, "validator timeout"
         return r.code == 0, (r.err or r.out).strip()[-300:]

@@ -11,7 +11,9 @@ round_()  раунд атаки на одну пару:
 """
 from __future__ import annotations
 
+import ast
 import hashlib
+import os
 import re
 import threading
 import time
@@ -26,7 +28,10 @@ from agent.judge import PYTHON, Judge, last_line, run
 ANALYST_TOKENS = 1500
 WRITER_TOKENS = 3500
 ONESHOT_TOKENS = 3500
-GEN_TIMEOUT = 10.0
+# Writer is explicitly asked to make a generator that finishes in two seconds.
+# Giving a broken generator ten seconds for every seed used to turn one bad
+# hypothesis into a 20--40 second stall before Reflexion could react.
+GEN_TIMEOUT = 2.0
 
 
 @dataclass
@@ -69,6 +74,7 @@ class Config:
     time_budget: float = 30.0
     workers: int = 4
     save: bool = True
+    force_save: bool = False
     cross: bool = True
 
 
@@ -83,13 +89,43 @@ def route(cls: str, cfg: Config) -> dict:
     return {"max_tests": cfg.max_tests, "workers": cfg.workers, "time_budget": cfg.time_budget}
 
 
+def _repair_stdlib_imports(code: str) -> str:
+    """Add only obviously missing stdlib module imports to an LLM generator.
+
+    This is deliberately a syntactic repair, not an attempt to fix the test
+    logic: ``random.seed(...)`` without ``import random`` otherwise wastes an
+    entire LLM round before the generated program prints anything.  Sources
+    with a ``__future__`` import are left unchanged because that import must
+    remain first in a Python file.
+    """
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    if any(isinstance(n, ast.ImportFrom) and n.module == "__future__" for n in tree.body):
+        return code
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.asname or alias.name.split(".", 1)[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.update(alias.asname or alias.name for alias in node.names)
+    used = {node.value.id for node in ast.walk(tree) if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)}
+    missing = [name for name in ("random", "sys", "time", "math") if name in used and name not in imported]
+    if not missing:
+        return code
+    return "".join(f"import {name}\n" for name in missing) + code
+
+
 def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, workdir: Path, *,
             others: list[str], max_tests: int, time_budget: float, workers: int, save: bool, trust_wa: bool,
-            first_seed: int = 1, hyp: Hypothesis | None = None, lock: threading.Lock | None = None) -> HypResult:
+            force_save: bool | set[str] = False, first_seed: int = 1, hyp: Hypothesis | None = None,
+            lock: threading.Lock | None = None) -> HypResult:
     """Гоняет генератор с seed = first_seed, ... пока цель не взломана или не кончились тесты/время.
     primary=None: стресс, цель = все решения из others."""
     gen = workdir / f"{name}.py"
-    gen.write_text(code, encoding="utf-8")
+    gen.write_text(_repair_stdlib_imports(code), encoding="utf-8")
     h = hyp or Hypothesis(0, "stress", "WA", "случайные маленькие тесты")
     res = HypResult(h.idx, h.cls, h.type, h.trigger)
     lock = lock or threading.Lock()
@@ -98,7 +134,11 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
     t0 = time.time()
 
     def one(seed: int, ks: list[str]):
-        g = run([PYTHON, str(gen), str(seed)], "", GEN_TIMEOUT)
+        # This affects only the agent's generator.  Python 3.11 otherwise
+        # rejects a perfectly legal 4301+-digit integer before generator code
+        # can produce a test; contestant solutions retain their own runtime.
+        generator_env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+        g = run([PYTHON, str(gen), str(seed)], "", GEN_TIMEOUT, env=generator_env)
         if g.status != "OK" or not g.out.strip():
             return seed, None, f"{g.status}: {last_line(g.err) or 'пустой вывод'}", None
         digest = hashlib.sha1(g.out.encode()).digest()
@@ -125,7 +165,12 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
             if time.time() - t0 > time_budget:
                 res.stop = "кончилось время"
                 break
-            if res.gen_errors >= 3 and res.tests == 0:
+            # A generator is deterministic for a seed.  If the first one
+            # crashes, times out, or emits no input, retrying several seeds
+            # only spends the round budget and gives the next Analyst less
+            # useful feedback.  Stop immediately; the exact error is kept in
+            # ``gen_error`` and therefore reaches the next round's memory.
+            if res.gen_errors >= 1 and res.tests == 0:
                 res.stop = "генератор падает"
                 break
             if res.tests >= 20 and res.verdicts.get("INVALID", 0) == res.tests:
@@ -167,7 +212,8 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
                                 continue
                             broken.add(k)
                             (workdir / f"hack-{j.n}-{k}.in").write_bytes(inp.encode())
-                            saved = j.save(k, inp) if save else None
+                            overwrite = force_save if isinstance(force_save, bool) else k in force_save
+                            saved = j.save(k, inp, force=overwrite) if save else None
                         res.hacked[k] = {"verdict": v.verdict, "seed": s, "why": v.why[:200],
                                          "saved": str(saved) if saved else None}
     res.seconds = round(time.time() - t0, 1)
@@ -175,17 +221,19 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
 
 
 def stress(j: Judge, broken: set, workdir: Path, *, tests: int, time_budget: float, workers: int, save: bool,
-           trust_wa: bool, first_seed: int = 1, log=print) -> HypResult | None:
+           trust_wa: bool, force_save: bool | set[str] = False, targets: list[str] | None = None,
+           first_seed: int = 1, log=print) -> HypResult | None:
     gen = j.task / "gen.py"
     if not gen.exists():
         return None
     workdir.mkdir(parents=True, exist_ok=True)
-    others = [k for k in j.wrong if k not in broken]
+    candidates = targets if targets is not None else list(j.wrong)
+    others = [k for k in candidates if k in j.wrong and k not in broken]
     if not others:
         return None
     r = execute(j, gen.read_text(encoding="utf-8"), "stress", None, broken, workdir, others=others,
                 max_tests=tests, time_budget=time_budget, workers=workers, save=save, trust_wa=trust_wa,
-                first_seed=first_seed)
+                force_save=force_save, first_seed=first_seed)
     hacks = "  ".join(f"HACK {j.n}-{x} {d['verdict']}" for x, d in r.hacked.items())
     log(f"[{j.n}] стресс: {r.tests} тестов за {r.seconds}s ({r.stop})  {hacks or 'без взломов'}")
     return r
@@ -217,7 +265,11 @@ def _field(body: str, name: str, allowed: tuple | None = None) -> str:
 
 def parse_hypotheses(text: str, with_code: bool) -> list[Hypothesis]:
     hyps = []
-    for _, body in _section(text, "Гипотеза"):
+    # Models occasionally honour the requested structure but translate the
+    # heading.  Treat the English spelling as the same schema instead of
+    # silently throwing an otherwise usable round away.
+    sections = _section(text, "Гипотеза") or _section(text, "Hypothesis")
+    for _, body in sections:
         code = next((c for info, c in fenced(body) if info in ("python", "py", "python3", "")), "")
         if with_code and not code:
             continue
@@ -227,7 +279,7 @@ def parse_hypotheses(text: str, with_code: bool) -> list[Hypothesis]:
                                _field(body, "type", ("TLE", "WA", "RE")) or "WA", _field(body, "trigger"), code))
     if with_code and not hyps:  # формат не соблюдён: берём python-блоки, похожие на генераторы
         for info, code in fenced(text):
-            if info.startswith("py") and "sys.argv" in code:
+            if info.lower().startswith("py") and "sys.argv" in code:
                 hyps.append(Hypothesis(len(hyps) + 1, "logic", "WA", "", code))
     return hyps
 
@@ -237,11 +289,17 @@ def format_memory(results: list[dict], tl: float) -> str:
     for r in results:
         head = f"- [{r['cls']}/{r['type']}] {r['trigger'] or 'без описания'}"
         if r["gen_errors"] and not r["tests"]:
-            lines.append(f"{head} → генератор падает: {r['gen_error']}")
+            lines.append(f"{head} → генератор падает: {r['gen_error']}. Гипотеза НЕ ПРОВЕРЕНА: "
+                         "исправь генератор и проверь ту же причину")
         elif r["tests"] and r["verdicts"].get("INVALID", 0) == r["tests"]:
-            lines.append(f"{head} → все тесты нарушают ограничения: {r['invalid_why']}")
+            lines.append(f"{head} → все тесты нарушают ограничения: {r['invalid_why']}. Гипотеза НЕ ПРОВЕРЕНА: "
+                         "построй допустимый тест для той же причины")
         elif r["bad_why"] and r["verdicts"].get("BAD_TEST", 0) * 2 >= r["tests"]:
-            lines.append(f"{head} → правильное решение падает на этих тестах, значит они нарушают условие: {r['bad_why']}")
+            lines.append(f"{head} → правильное решение падает на этих тестах, значит они нарушают условие: {r['bad_why']}. "
+                         "Гипотеза НЕ ПРОВЕРЕНА: исправь вход")
+        elif r["verdicts"].get("CHECKER_ERROR", 0):
+            lines.append(f"{head} → checker дал ошибку на {r['verdicts']['CHECKER_ERROR']} тестах; "
+                         "WA здесь пока недостоверен, ищи только RE/TLE или другой класс ошибки")
         else:
             v = ", ".join(f"{k} {c}" for k, c in r["verdicts"].items())
             msg = f"{head} → {r['tests']} тестов, вердикты [{v}]"
@@ -266,8 +324,11 @@ def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tupl
                                     reasoning=prompts.REASONING_COT if cfg.cot else prompts.REASONING_NONE)
     text, usage = llm.ask([{"role": "user", "content": prompt}], max_tokens=ANALYST_TOKENS, tag=tag)
     hyps = parse_hypotheses(text, with_code=False)[: cfg.n_hyp]
-    if not hyps:  # аналитик ничего не выдал: фолбэк на поиск контрпримера внутри генератора
-        hyps = [Hypothesis(1, "logic", "WA", "маленькие входы, на которых ответы решений различаются")]
+    if not hyps:
+        # A formatting miss must not turn a charged LLM round into a silent
+        # no-op.  The Writer can still produce a small, valid differential
+        # generator; later memory will make clear that this was a fallback.
+        hyps = [Hypothesis(1, "logic", "WA", "аварийный поиск малого допустимого контрпримера")]
     return hyps, usage, text
 
 
@@ -280,12 +341,13 @@ def writer(j: Judge, k: str, hyps: list[Hypothesis], cfg: Config, tag: str) -> t
     prompt = prompts.WRITER.format(**_ctx(j, k), hyps=listing, experts=experts)
     text, usage = llm.ask([{"role": "user", "content": prompt}], max_tokens=WRITER_TOKENS, tag=tag)
     codes = {}
-    for n, body in _section(text, "Генератор"):
+    sections = _section(text, "Генератор") or _section(text, "Generator")
+    for n, body in sections:
         code = next((c for info, c in fenced(body) if info in ("python", "py", "python3", "")), "")
         if code:
             codes.setdefault(n, code)
     if not codes:  # без заголовков: блоки по порядку
-        blocks = [c for info, c in fenced(text) if info.startswith("py") or info == ""]
+        blocks = [c for info, c in fenced(text) if info.lower().startswith("py") or info == ""]
         codes = {h.idx: c for h, c in zip(hyps, blocks)}
     for h in hyps:
         h.code = _strip_label(codes.get(h.idx, ""))
@@ -315,7 +377,8 @@ def oneshot(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tupl
 # ----------------------------------------------------------------- раунд
 
 def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir: Path, cfg: Config,
-           trust_wa: bool, lock: threading.Lock, log=print) -> dict:
+           trust_wa: bool, lock: threading.Lock, others: list[str] | None = None,
+           force_save: bool | set[str] | None = None, log=print) -> dict:
     """Один раунд атаки на пару (j.n, k). Возвращает запись для лога; memory пополняется итогами гипотез."""
     workdir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -329,11 +392,13 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         hyps, u, text = analyst(j, k, memory, cfg, f"analyst {base}")
         tokens += u.get("total_tokens", 0)
         (workdir / f"r{rnd}-analyst.md").write_text(text, encoding="utf-8")
-        u2, text2 = writer(j, k, hyps, cfg, f"writer {base}")
-        tokens += u2.get("total_tokens", 0)
-        (workdir / f"r{rnd}-writer.md").write_text(text2, encoding="utf-8")
+        if hyps:
+            u2, text2 = writer(j, k, hyps, cfg, f"writer {base}")
+            tokens += u2.get("total_tokens", 0)
+            (workdir / f"r{rnd}-writer.md").write_text(text2, encoding="utf-8")
 
-    others = [x for x in j.wrong if x != k] if cfg.cross else []
+    others = (others if others is not None else [x for x in j.wrong if x != k]) if cfg.cross else []
+    force_save = cfg.force_save if force_save is None else force_save
     results = []
     for h in hyps:
         if not h.code:
@@ -341,7 +406,7 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
             continue
         p = route(h.cls if h.type != "TLE" else "tle", cfg)
         r = execute(j, h.code, f"r{rnd}-h{h.idx}", k, broken, workdir, others=others, save=cfg.save,
-                    trust_wa=trust_wa, hyp=h, lock=lock, **p)
+                    trust_wa=trust_wa, force_save=force_save, hyp=h, lock=lock, **p)
         rd = asdict(r)
         results.append(rd)
         memory.append({key: rd[key] for key in ("cls", "type", "trigger", "tests", "dups", "verdicts", "gen_errors",

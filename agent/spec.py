@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -109,13 +110,15 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None) -> list[str]:
         ref_cmd = command(source(task, "correct"))
         outs = set()
         for seed in range(1, GEN_SEEDS + 1):
-            r = run([PYTHON, g.name, str(seed)], "", 10)
+            generator_env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+            r = run([PYTHON, g.name, str(seed)], "", 10, env=generator_env)
             if r.status != "OK" or not r.out.strip():
                 gp.append(f"генератор на seed {seed}: {r.status}, {last_line(r.err) or 'пустой вывод'}")
                 break
             outs.add(r.out)
             if vcode:
-                vr = run([PYTHON, v.name], r.out, 10)
+                validator_env = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+                vr = run([PYTHON, v.name], r.out, 10, env=validator_env)
                 if vr.status != "OK":
                     gp.append(f"генератор на seed {seed} выдал тест, который не прошёл валидатор "
                               f"({last_line(vr.err or vr.out)}):\n```\n{r.out[:600]}```")

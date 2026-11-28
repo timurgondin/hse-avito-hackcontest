@@ -14,19 +14,10 @@ def validator():
             1 <= k2 <= 10**6 and 1 <= p2 <= 10**6 and 1 <= n2 <= 10**6):
         sys.exit("all numbers must be positive integers not exceeding 10^6")
     
-    # Additional implicit constraints from problem logic:
-    # In a building with M floors and equal number of apartments per landing,
-    # the apartment numbering is usually contiguous per floor per entrance.
-    # But the problem doesn't specify exact numbering scheme — only that
-    # K2 is in entrance P2, floor N2, and building has M floors.
-    # So we must ensure that:
-    #   - p2 must be ≥ 1 (already ensured)
-    #   - n2 must be ≤ M (since building has M floors)
-    if n2 > m:
-        sys.exit("floor number N2 cannot exceed total number of floors M")
-    
-    # Also, apartment numbers must be positive, which is already ensured.
-    # No further constraints are given — so we accept any valid input per spec.
+    # The statement constrains only the five input values themselves.  In
+    # particular, N2 > M is a *contradictory but valid* input for which a
+    # solution must print ``-1 -1``; rejecting it here would hide legitimate
+    # countertests from the judge.
 
     return True
 
