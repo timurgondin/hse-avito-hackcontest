@@ -99,7 +99,9 @@ def extract_generator_code(text: str) -> str:
 _KEYS = (("validator", "validator"), ("валидатор", "validator"), ("checker", "checker"), ("чекер", "checker"),
          ("generator", "gen"), ("генератор", "gen"), ("gen", "gen"))
 
-_LABEL_LINE = re.compile(r"^\s*(?:#+\s*)?(?:\*\*)?\s*`?(validator|gen|generator|checker)(?:\.py)?`?(?:\*\*)?\s*:?\s*$", re.I)
+_LABEL_LINE = re.compile(
+    r"^\s*(?:#+\s*)?(?:\*\*)?\s*`?(validator|gen|generator|checker)(?:\.py)?`?(?:\*\*)?\s*:?\s*$", re.I
+)
 
 def _key(s: str) -> str | None:
     s = s.lower()

@@ -14,15 +14,18 @@ def write_jsonl(stream: TextIO, fields: dict, *, ts: int | float | None = None) 
 
 
 class Logger:
-    def __init__(self, stream: TextIO | None = None):
+    def __init__(self, stream: TextIO | None = None, *, flush=False):
         self.stream = stream
+        self.flush = flush
         self.lock = threading.Lock()
 
     def __call__(self, *args, **kwargs) -> None:
+        kwargs.setdefault("flush", self.flush)
         with self.lock:
             print(*args, **kwargs)
 
     def event(self, **fields) -> None:
+        assert self.stream is not None
         with self.lock:
             write_jsonl(self.stream, fields, ts=round(time.time(), 1))
             self.stream.flush()

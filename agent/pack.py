@@ -15,6 +15,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+from agent.config import PROBLEMS_DIR, SUBMISSION_ARCHIVE
 from agent.services import manifest
 from agent.judge import input_limit
 
@@ -38,13 +39,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tasks", nargs="+", help="номера задач (по умолчанию все)")
     ap.add_argument("--accepted-only", action="store_true", help="только тесты, засчитанные системой")
     a = ap.parse_args(argv)
-    out = Path(a.output or a.out or "submit.zip")
+    out = Path(a.output or a.out or SUBMISSION_ARCHIVE)
 
     try:
         statuses = manifest.load()
     except ValueError as e:
         sys.exit(str(e))
-    files = sorted(Path("problems").glob("*/found/*.in"), key=lambda f: manifest.key(f.name))
+    files = sorted(PROBLEMS_DIR.glob("*/found/*.in"), key=lambda f: manifest.key(f.name))
     if a.tasks:
         files = [f for f in files if f.parent.parent.name in a.tasks]
     bad = [f for f in files if not manifest.NAME.match(f.name)]
@@ -71,7 +72,8 @@ def main(argv: list[str] | None = None) -> int:
     by = {}
     for f in files:
         by.setdefault(manifest.status_of(f, statuses) or "без статуса", []).append(f.name[:-3])
-    print(f"{out}: {len(files)} тест(ов). " + "; ".join(f"{st} {len(v)}: {' '.join(v)}" for st, v in sorted(by.items())))
+    print(f"{out}: {len(files)} тест(ов). " + "; ".join(
+        f"{st} {len(v)}: {' '.join(v)}" for st, v in sorted(by.items())))
     if skipped:
         print(f"Не включены: {' '.join(skipped)}")
     return 0

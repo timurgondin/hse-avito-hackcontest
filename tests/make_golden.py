@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from agent.judge import sandbox
 from tests import snapshots as s
 
 
@@ -25,7 +26,7 @@ def main():
     with TemporaryDirectory(prefix="contest-golden-") as tmp:
         root = Path(tmp)
         build = root / "build"
-        with patch.dict(os.environ, {"JUDGE_BUILD": str(build)}), patch.object(s.sandbox, "BUILD", build):
+        with patch.dict(os.environ, {"JUDGE_BUILD": str(build)}), patch.object(sandbox, "BUILD", build):
             cwd = s.copy_repo(root / "cli")
             write_prompts("raw", s.raw_prompts())
             write_prompts("rendered", s.rendered_prompts())

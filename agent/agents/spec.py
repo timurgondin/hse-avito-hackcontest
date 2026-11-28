@@ -5,27 +5,26 @@ import json
 from pathlib import Path
 
 from agent import llm, prompts
+from agent.config import SPEC_MAX_REPAIRS, SPEC_TOKENS
+from agent.logger import console
 from agent.parsing import parse_spec as parse
 from agent.problem import statement
 from agent.services.spec_check import check_gen, selfcheck
 
 
-MAX_REPAIRS = 2
-
-MAX_TOKENS = 6000
-
-def build(task: Path, force: bool = False, log=print) -> dict:
+def build(task: Path, force: bool = False, log=console) -> dict:
     """Готовит validator/checker для задачи. Возвращает {"multi", "validator", "checker", "tokens", "cached"}."""
     meta_path = task / "spec.json"
     if meta_path.exists() and not force:
         return {**json.loads(meta_path.read_text()), "tokens": 0, "cached": True}
-    meta_path.unlink(missing_ok=True)  # если прогон оборвётся (квота), следующий начнёт spec заново, а не возьмёт старый кэш
+    # Удаляем кэш перед пересборкой, чтобы после обрыва по квоте Spec начался заново.
+    meta_path.unlink(missing_ok=True)
 
     msgs = [{"role": "user", "content": prompts.SPEC.format(statement=statement(task))}]
     tokens, multi, vcode, gcode, ccode = 0, None, None, None, None
     vp, gp, cp = ["не запускали"], [], []
-    for attempt in range(1 + MAX_REPAIRS):
-        text, usage = llm.ask(msgs, max_tokens=MAX_TOKENS, tag=f"spec {task.name} #{attempt}")
+    for attempt in range(1 + SPEC_MAX_REPAIRS):
+        text, usage = llm.ask(msgs, max_tokens=SPEC_TOKENS, tag=f"spec {task.name} #{attempt}")
         tokens += usage.get("total_tokens", 0)
         m, v, g, c = parse(text)
         multi = m if m is not None else multi

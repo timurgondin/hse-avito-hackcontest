@@ -5,6 +5,8 @@ import re
 import sys
 from pathlib import Path
 
+from agent.config import DEFAULT_ML, DEFAULT_TL, STATEMENT_FILE
+
 LANG = {".py": "python", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp"}
 
 def source(task: Path, name: str) -> Path:
@@ -15,7 +17,7 @@ def source(task: Path, name: str) -> Path:
     raise FileNotFoundError(f"{task}/{task.name}-{name}.*")
 
 def statement(task: Path) -> str:
-    return (task / "statement.md").read_text(encoding="utf-8").strip()
+    return (task / STATEMENT_FILE).read_text(encoding="utf-8").strip()
 
 def code_block(src: Path) -> str:
     return f"```{LANG[src.suffix]}\n{src.read_text(encoding='utf-8').strip()}\n```"
@@ -32,19 +34,19 @@ def examples(text: str) -> list[tuple[str, str]]:
 
 
 def task_dirs(root: Path, only: list[str] | None) -> list[Path]:
-    ds = [d for d in root.iterdir() if (d / "statement.md").exists() and (not only or d.name in only)]
+    ds = [d for d in root.iterdir() if (d / STATEMENT_FILE).exists() and (not only or d.name in only)]
     return sorted(ds, key=lambda d: (not d.name.isdigit(), int(d.name) if d.name.isdigit() else 0, d.name))
 
 
 def limits(task: Path) -> tuple[float, float]:
     """(TL в секундах, ML в МиБ) из первой строки statement.md."""
-    head = (task / "statement.md").read_text(encoding="utf-8").split("\n", 1)[0]
+    head = (task / STATEMENT_FILE).read_text(encoding="utf-8").split("\n", 1)[0]
     tl = re.search(r"([\d.,]+)\s*секунд", head)
     ml = re.search(r"(\d+)\s*(?:МиБ|МБ|MiB|MB)", head)
     if not tl or not ml:
         print(f"[judge] {task}: не разобрал лимиты в «{head}», беру 2 с / 256 МиБ", file=sys.stderr)
-    return (float(tl.group(1).replace(",", ".")) if tl else 2.0,
-            float(ml.group(1)) if ml else 256.0)
+    return (float(tl.group(1).replace(",", ".")) if tl else DEFAULT_TL,
+            float(ml.group(1)) if ml else DEFAULT_ML)
 
 
 # «Размер входа не превышает 1 Мб», «объём входных данных не более 512 килобайт» и т.п.
@@ -56,7 +58,7 @@ _INPUT_LIMIT = re.compile(
 
 def input_limit(task: Path) -> int | None:
     """Лимит размера входа в байтах из statement.md или None, если в условии его нет."""
-    m = _INPUT_LIMIT.search((task / "statement.md").read_text(encoding="utf-8"))
+    m = _INPUT_LIMIT.search((task / STATEMENT_FILE).read_text(encoding="utf-8"))
     if not m:
         return None
     unit = (m.group(2) or "").lower()

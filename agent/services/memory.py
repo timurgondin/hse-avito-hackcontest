@@ -1,9 +1,7 @@
 """Сохранение памяти раундов и следующего seed для стресс-фазы."""
 import json
-from pathlib import Path
+from agent.config import MEMORY_DIR
 
-
-MEMORY_DIR = Path("runs") / "memory"
 
 def load_mem(name: str) -> dict:
     f = MEMORY_DIR / f"{name}.json"

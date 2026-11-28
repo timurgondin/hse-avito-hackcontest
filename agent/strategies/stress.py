@@ -4,13 +4,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from agent.judge import Judge
+from agent.logger import console
 from agent.models import HypResult
 from agent.services.executor import execute
 
 
 def stress(j: Judge, broken: set, workdir: Path, *, tests: int, time_budget: float, workers: int, save: bool,
            trust_wa: bool, force_save: bool | set[str] = False, targets: list[str] | None = None,
-           first_seed: int = 1, log=print) -> HypResult | None:
+           first_seed: int = 1, log=console) -> HypResult | None:
     gen = j.task / "gen.py"
     if not gen.exists():
         return None

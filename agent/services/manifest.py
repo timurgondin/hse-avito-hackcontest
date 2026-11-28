@@ -13,13 +13,15 @@ import re
 import threading
 from pathlib import Path
 
+from agent.config import PROBLEMS_DIR, SUBMISSION_FILE
+
 VERSION = 1
 STATUSES = ("accepted", "candidate", "rejected")
 NAME = re.compile(r"^\d+-\d+\.in$")
 
 
-def path(problems: Path = Path("problems")) -> Path:
-    return problems / "submission.json"
+def path(problems: Path = PROBLEMS_DIR) -> Path:
+    return problems / SUBMISSION_FILE
 
 
 def key(name: str) -> tuple[int, ...]:
@@ -27,7 +29,7 @@ def key(name: str) -> tuple[int, ...]:
     return tuple(int(x) for x in name[: -len(".in")].split("-"))
 
 
-def load(problems: Path = Path("problems")) -> dict[str, str]:
+def load(problems: Path = PROBLEMS_DIR) -> dict[str, str]:
     """{"3-4.in": "accepted", ...}; пустой словарь, если файла нет."""
     p = path(problems)
     if not p.exists():
@@ -57,7 +59,7 @@ def status_of(f: Path, tests: dict[str, str]) -> str:
     return st
 
 
-def save(tests: dict[str, str], problems: Path = Path("problems")) -> None:
+def save(tests: dict[str, str], problems: Path = PROBLEMS_DIR) -> None:
     ordered = {n: tests[n] for n in sorted(tests, key=key)}
     path(problems).write_text(json.dumps({"version": VERSION, "tests": ordered}, ensure_ascii=False, indent=2) + "\n",
                               encoding="utf-8")

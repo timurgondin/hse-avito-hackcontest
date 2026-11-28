@@ -33,7 +33,8 @@ def attack(j: Judge, k: str, a) -> dict:
         text, usage = llm.ask([{"role": "user", "content": build_prompt(j.task, k, a.cot)}],
                               max_tokens=a.max_tokens, temperature=a.temperature, tag=f"{rec['strategy']} {j.n}-{k}")
     except Exception as e:  # noqa: BLE001  клиент уже сделал ретраи
-        return {**rec, "verdict": "LLM_ERROR", "why": f"{type(e).__name__}: {e}"[:300], "dt": round(time.time() - t0, 1)}
+        return {**rec, "verdict": "LLM_ERROR", "why": f"{type(e).__name__}: {e}"[:300],
+                "dt": round(time.time() - t0, 1)}
     rec.update(usage=usage, answer=text)
     inp = extract_test(text)
     if inp is None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 
-from agent.config import Config
+from agent.config import SEARCH_MAX_TESTS, SEARCH_TIME_FACTOR, TLE_MAX_TESTS, TLE_TIME_FACTOR, TLE_WORKERS, Config
 
 
 def route(cls: str, cfg: Config) -> dict:
@@ -11,9 +11,10 @@ def route(cls: str, cfg: Config) -> dict:
     if cls == "tle":
         # У TLE допустим единственный детерминированный worst-case, но оставляем несколько seed для
         # генераторов, которые строят близкие максимальные варианты. Подтверждение времени отдельно.
-        return {"max_tests": 5, "workers": 1, "time_budget": cfg.time_budget * 2}
+        return {"max_tests": TLE_MAX_TESTS, "workers": TLE_WORKERS, "time_budget": cfg.time_budget * TLE_TIME_FACTOR}
     if cls in ("logic", "hash"):  # генератор сам ищет контрпример, каждый seed дорогой
-        return {"max_tests": min(40, cfg.max_tests), "workers": cfg.workers, "time_budget": cfg.time_budget * 1.5}
+        return {"max_tests": min(SEARCH_MAX_TESTS, cfg.max_tests), "workers": cfg.workers,
+                "time_budget": cfg.time_budget * SEARCH_TIME_FACTOR}
     return {"max_tests": cfg.max_tests, "workers": cfg.workers, "time_budget": cfg.time_budget}
 
 

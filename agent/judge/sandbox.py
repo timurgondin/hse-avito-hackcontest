@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import os
 import resource
-import shutil
 import signal
 import subprocess
 import sys
@@ -13,43 +12,20 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-def _default_cxx() -> str:
-    """CXX из окружения; на маке ищем настоящий gcc из Homebrew (g++-15 и т.п.), потому что g++ там это clang."""
-    if os.environ.get("CXX"):
-        return os.environ["CXX"]
-    if sys.platform == "darwin":
-        for v in range(20, 9, -1):
-            if shutil.which(f"g++-{v}"):
-                return f"g++-{v}"
-    return "g++"
+from agent.config import (CXX_COMPAT, CXXFLAGS, OUT_LIMIT, POLL_MAX_DELAY, POLL_START_DELAY,
+                          default_cxx, default_python, judge_build_dir, judge_tle_margin)
 
 
-CXX = _default_cxx()
-# Если компиляция упала (обычно это clang): -include всех std-заголовков, как транзитивно делает libstdc++,
-# и сужение типов в {...} как предупреждение, а не ошибка, как в gcc.
-CXX_COMPAT = ["-Wno-c++11-narrowing"]
-CXXFLAGS = ["-O2", "-std=c++17"]
+CXX = default_cxx()
 
 
-def _default_python() -> str:
-    """JUDGE_PYTHON из окружения; иначе текущий интерпретатор, если он не старше 3.11, иначе python3.11.
-
-    С Python 3.11 int() от строки длиннее 4300 цифр падает, как, вероятно, и в тест-системе (эталон задачи 9
-    вызывает sys.set_int_max_str_digits). Под 3.9 такой RE не воспроизвести."""
-    if os.environ.get("JUDGE_PYTHON"):
-        return os.environ["JUDGE_PYTHON"]
-    if hasattr(sys, "set_int_max_str_digits"):
-        return sys.executable
-    return shutil.which("python3.11") or sys.executable
-
-
-PYTHON = _default_python()
+PYTHON = default_python()
 # Наши генераторы и валидаторы запускаем без лимита Python в 4300 цифр. Решениям окружение не меняем:
 # для них падение на длинном числе и есть возможный RE в системе.
 TOOL_ENV = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
 if hasattr(sys, "set_int_max_str_digits"):  # checker работает в процессе агента
     sys.set_int_max_str_digits(0)
-BUILD = Path(os.environ.get("JUDGE_BUILD", "build"))
+BUILD = judge_build_dir()
 
 # Python-решения запускаем через обёртку: эталон задачи 9 вызывает sys.set_int_max_str_digits, которого нет
 # до Python 3.10. На старом интерпретаторе обёртка подставляет пустую функцию, на новом ничего не меняет.
@@ -63,15 +39,7 @@ _PYTHON_BOOTSTRAP = "\n".join((
     "runpy.run_path(_path, run_name='__main__')",
 ))
 
-WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; окончательная классификация ниже
-CORRECT_TL = 3.0       # эталону даём 3*TL на всякий случай, но тест годен, только если он уложился в TL
-TLE_REF_MAX = 0.5      # TLE засчитываем, только если эталон уложился в 0.5*TL: наша машина может быть быстрее
-# TLE, если CPU неправильного решения больше TL * TLE_MARGIN (и эталон быстрый). Три одинаковых запуска
-# подтверждают TLE в attack.py, поэтому слишком консервативный порог здесь скрывал реальные граничные случаи.
-# Небольшой запас 5% оставляет защиту от шума; для эксперимента его можно изменить через окружение.
-TLE_MARGIN = float(os.environ.get("JUDGE_TLE_MARGIN", "1.05"))
-VALIDATOR_TIMEOUT = 10.0
-OUT_LIMIT = 64 * 2**20  # больше 64 МиБ вывода: снимаем решение (OLE), чтобы не забить диск
+TLE_MARGIN = judge_tle_margin()
 HACKS = {"WA", "RE", "TLE"}
 
 # Большой стек детям (как на Codeforces), чтобы глубокая рекурсия не давала ложных RE.
@@ -135,7 +103,7 @@ def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None 
         t0 = time.perf_counter()
         # A new session prevents Ctrl-C aimed at the agent from becoming a fake RE of a child.
         p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=env, start_new_session=True)
-        killed, delay, hwm = "", 0.0005, None
+        killed, delay, hwm = "", POLL_START_DELAY, None
         while True:
             pid, status, ru = os.wait4(p.pid, os.WNOHANG)
             if pid:
@@ -163,7 +131,7 @@ def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None 
                         except ProcessLookupError:
                             pass
             time.sleep(delay)
-            delay = min(delay * 2, 0.005)
+            delay = min(delay * 2, POLL_MAX_DELAY)
         wall = time.perf_counter() - t0
         p.returncode = code = os.waitstatus_to_exitcode(status)
         # Короткий процесс может успеть завершиться между двумя опросами, уже записав слишком большой вывод.

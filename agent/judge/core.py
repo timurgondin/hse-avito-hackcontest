@@ -8,9 +8,9 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from agent.config import CORRECT_TL, JUDGE_TLE_REPEATS, OUT_LIMIT, TLE_REF_MAX, VALIDATOR_TIMEOUT, WRONG_TL
 from agent.problem import input_limit, limits
-from .sandbox import (CORRECT_TL, HACKS, OUT_LIMIT, PYTHON, TLE_MARGIN, TLE_REF_MAX, TOOL_ENV,
-                      VALIDATOR_TIMEOUT, WRONG_TL, Run, command, last_line, run, same_tokens)
+from .sandbox import HACKS, PYTHON, TLE_MARGIN, TOOL_ENV, Run, command, last_line, run, same_tokens
 
 
 @dataclass
@@ -111,7 +111,7 @@ class Judge:
         if first.verdict != "TLE":
             return first
 
-        for attempt in range(1, 4):
+        for attempt in range(1, JUDGE_TLE_REPEATS + 1):
             repeat = self._run_once(k, inp, ref, valid)
             if repeat.verdict != "TLE":
                 detail = f" ({repeat.why})" if repeat.why else ""

@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -15,32 +14,32 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from agent import llm
-from agent.services import manifest
+from agent import config, llm
 from agent.agents import spec
-from agent.strategies.stress import stress
-from agent.strategies.targeted import round_
-from agent.config import DEFAULT_TOTAL_BUDGET, ROUND_TOKEN_RESERVE, SPEC_TOKEN_RESERVE, Config
+from agent.config import Config
 from agent.judge import Judge
+from agent.logger import Logger
 from agent.problem import task_dirs
 from agent.reporting import format_table
+from agent.services import manifest
 from agent.services.found import recheck_found
 from agent.services.memory import load_mem, save_mem
 from agent.services.planner import TokenBudget
+from agent.strategies.stress import stress
+from agent.strategies.targeted import round_
 
 
 class Agent:
     def __init__(self, a):
         self.a = a
         self.cfg = Config(cot=not a.no_cot, experts=not a.no_experts, oneshot=a.oneshot, n_hyp=a.hyp,
-                                 max_tests=a.tests, time_budget=a.time, workers=a.workers,
-                                 save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
-                                 critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit)
+                          max_tests=a.tests, time_budget=a.time, workers=a.workers,
+                          save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
+                          critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit)
         self.submission = manifest.CandidateManifest(a.problems)
-        self.rundir = Path("runs") / f"agent-{time.strftime('%Y%m%d-%H%M%S')}"
+        self.rundir = config.RUNS_DIR / f"agent-{time.strftime('%Y%m%d-%H%M%S')}"
         self.rundir.mkdir(parents=True)
-        self.logf = (self.rundir / "log.jsonl").open("w")
-        self.io = threading.Lock()
+        self.log = Logger((self.rundir / config.RUN_LOG).open("w"), flush=True)
         self.stop = threading.Event()        # квота кончилась
         self.judges: dict[str, Judge] = {}
         self.broken: dict[str, set] = {}
@@ -54,19 +53,10 @@ class Agent:
         self.stats: dict[str, list[int]] = {}  # класс гипотезы -> [проверено, взломало цель]
         self.checker_errors: dict[str, int] = {}  # задача -> сколько раз checker отверг вывод эталона
 
-    def log(self, msg: str) -> None:
-        with self.io:
-            print(msg, flush=True)
-
-    def event(self, **kw) -> None:
-        with self.io:
-            self.logf.write(json.dumps({"ts": round(time.time(), 1), **kw}, ensure_ascii=False) + "\n")
-            self.logf.flush()
 
     def wanted(self, n: str, k: str) -> bool:
         """Пара входит в --pairs (без --pairs входят все)."""
         return not self.a.pairs or f"{n}-{k}" in self.a.pairs
-
 
     def mark(self, n: str, before: set, attacker: str | None, how: dict) -> None:
         for x in self.broken[n] - before:
@@ -81,7 +71,7 @@ class Agent:
         spec_reserve = 0 if (task / "spec.json").exists() and not a.respec else a.spec_reserve
         if spec_reserve and not self.token_budget.reserve(spec_reserve):
             self.log(f"[{n}] общий бюджет не оставляет резерва на Spec-фазу")
-            self.event(kind="global_budget", task=n, phase="spec")
+            self.log.event(kind="global_budget", task=n, phase="spec")
             return
         try:
             sp = spec.build(task, force=a.respec, log=self.log)
@@ -93,16 +83,16 @@ class Agent:
         except Exception as e:  # noqa: BLE001
             self.token_budget.settle(spec_reserve, 0)
             self.log(f"[{n}] Spec-фаза завершилась ошибкой: {type(e).__name__}: {e}")
-            self.event(kind="spec_error", task=n, error=f"{type(e).__name__}: {e}"[:500])
+            self.log.event(kind="spec_error", task=n, error=f"{type(e).__name__}: {e}"[:500])
             return
         self.token_budget.settle(spec_reserve, sp["tokens"])
         self.tokens[n] = sp["tokens"]
-        self.event(kind="spec", task=n, **sp)
+        self.log.event(kind="spec", task=n, **sp)
         try:
             j = Judge(task)
         except Exception as e:  # noqa: BLE001
             self.log(f"[{n}] судья не поднялся (эталон не собрался?): {e}")
-            self.event(kind="judge_error", task=n, error=str(e)[:500])
+            self.log.event(kind="judge_error", task=n, error=str(e)[:500])
             return
         self.judges[n], self.locks[n] = j, threading.Lock()
         self.trust_wa[n] = not sp["multi"] or sp["checker"]
@@ -131,7 +121,7 @@ class Agent:
                 self.checker_errors[n] = self.checker_errors.get(n, 0) + r.verdicts["CHECKER_ERROR"]
                 self.trust_wa[n] = False  # checker ошибается: дальше в этом запуске берём только RE/TLE
             save_mem(f"{n}-stress", {"seeds": st.get("seeds", 0) + r.tests + r.dups + r.gen_errors})
-            self.event(kind="stress", task=n, result=r.__dict__)
+            self.log.event(kind="stress", task=n, result=r.__dict__)
             self.submission.record_hacks(n, r.hacked)
             self.mark(n, before, None, {x: d["verdict"] for x, d in r.hacked.items()})
 
@@ -168,7 +158,7 @@ class Agent:
                 self.trust_wa[n] = False
             if not self.token_budget.reserve(a.round_reserve):
                 self.status[(n, k)] = "общий бюджет"
-                self.event(kind="global_budget", task=n, k=k, phase="round")
+                self.log.event(kind="global_budget", task=n, k=k, phase="round")
                 continue
             try:
                 targets = [x for x in j.wrong if x != k and self.wanted(n, x)]
@@ -178,20 +168,20 @@ class Agent:
             except llm.QuotaError as e:
                 self.token_budget.settle(a.round_reserve, 0)
                 self.log(f"[{n}-{k}] квота исчерпана: {e}")
-                self.event(kind="quota", task=n, k=k)
+                self.log.event(kind="quota", task=n, k=k)
                 self.stop.set()
                 return
             except Exception as e:  # noqa: BLE001
                 self.token_budget.settle(a.round_reserve, 0)
                 self.status[(n, k)] = "ошибка"
                 self.log(f"[{n}-{k}] раунд завершился ошибкой: {type(e).__name__}: {e}")
-                self.event(kind="round_error", task=n, k=k, error=f"{type(e).__name__}: {e}"[:500])
+                self.log.event(kind="round_error", task=n, k=k, error=f"{type(e).__name__}: {e}"[:500])
                 continue
             self.token_budget.settle(a.round_reserve, rec["tokens"])
             self.tokens[n] += rec["tokens"]
             save_mem(f"{n}-{k}", {"rounds": done + 1, "memory": memory,
                                   "tokens": mem.get("tokens", 0) + rec["tokens"]})
-            self.event(kind="round", **rec)
+            self.log.event(kind="round", **rec)
             for result in rec["results"]:
                 self.submission.record_hacks(n, result["hacked"])
             for r in rec["results"]:
@@ -213,7 +203,7 @@ class Agent:
     def run(self) -> int:
         a = self.a
         t0 = time.time()
-        self.event(kind="config", **{k: (str(v) if isinstance(v, Path) else sorted(v) if isinstance(v, set) else v)
+        self.log.event(kind="config", **{k: (str(v) if isinstance(v, Path) else sorted(v) if isinstance(v, set) else v)
                                      for k, v in vars(a).items()})
         tasks = task_dirs(a.problems, a.tasks)
         with ThreadPoolExecutor(a.parallel) as ex:
@@ -228,21 +218,22 @@ class Agent:
         for n, c in sorted(self.checker_errors.items()):
             self.log(f"ВНИМАНИЕ [{n}]: checker {c} раз отверг вывод правильного решения, он ошибается. WA этой задачи "
                      f"проверь вердиктом системы; стоит перегенерировать: --tasks {n} --respec")
-        self.log(f"Время {round((time.time() - t0) / 60, 1)} мин. Лог: {self.rundir}/log.jsonl. "
+        self.log(f"Время {round((time.time() - t0) / 60, 1)} мин. Лог: {self.rundir}/{config.RUN_LOG}. "
                  f"Сдать: python -m agent.pack и загрузить submit.zip")
-        self.event(kind="summary", tokens=self.tokens, total_tokens=self.token_budget.total_tokens, stats=self.stats,
+        self.log.event(kind="summary", tokens=self.tokens, total_tokens=self.token_budget.total_tokens, stats=self.stats,
                    quota_hit=self.stop.is_set(), checker_errors=self.checker_errors,
                    minutes=round((time.time() - t0) / 60, 1),
                    status={f"{n}-{k}": v for (n, k), v in self.status.items()})
         if self.stop.is_set():
-            self.log("Квота кончилась. Всё найденное сохранено. Запусти ту же команду позже: продолжит с того же места.")
+            self.log("Квота кончилась. Всё найденное сохранено. "
+                     "Запусти ту же команду позже: продолжит с того же места.")
             return 2
         return 0
 
 
 def main(argv=None, *, prog=None) -> int:
     ap = argparse.ArgumentParser(prog=prog, description="Агент для поиска контртестов")
-    ap.add_argument("--problems", type=Path, default=Path("problems"))
+    ap.add_argument("--problems", type=Path, default=config.PROBLEMS_DIR)
     ap.add_argument("--tasks", nargs="+", help="номера задач (по умолчанию все)")
     ap.add_argument("--pairs", nargs="+", metavar="N-K",
                     help="атаковать только пары вида 1-5 3-2; без --tasks задачи выводятся из пар")
@@ -250,21 +241,22 @@ def main(argv=None, *, prog=None) -> int:
                     help="повторно атаковать и accepted-тесты; rejected/unknown всегда считаются нерешёнными")
     ap.add_argument("--fresh-memory", action="store_true",
                     help="начать LLM-рассуждение по выбранным парам заново, не удаляя старые логи")
-    ap.add_argument("--rounds", type=int, default=3, help="раундов на пару (суммарно по всем запускам)")
-    ap.add_argument("--hyp", type=int, default=2, help="гипотез за раунд (для экономного прогона: 1)")
-    ap.add_argument("--tests", type=int, default=200, help="seed на гипотезу")
-    ap.add_argument("--time", type=float, default=30.0, help="секунд на гипотезу")
-    ap.add_argument("--stress-tests", type=int, default=3000)
-    ap.add_argument("--stress-time", type=float, default=60.0, help="секунд стресса на задачу")
-    ap.add_argument("--budget", type=int, default=60000, help="токенов на задачу за запуск")
-    ap.add_argument("--total-budget", type=int, default=DEFAULT_TOTAL_BUDGET,
+    ap.add_argument("--rounds", type=int, default=config.DEFAULT_ROUNDS, help="раундов на пару (суммарно по всем запускам)")
+    ap.add_argument("--hyp", type=int, default=config.DEFAULT_HYPOTHESES, help="гипотез за раунд (для экономного прогона: 1)")
+    ap.add_argument("--tests", type=int, default=config.DEFAULT_TESTS, help="seed на гипотезу")
+    ap.add_argument("--time", type=float, default=config.DEFAULT_TEST_TIME, help="секунд на гипотезу")
+    ap.add_argument("--stress-tests", type=int, default=config.DEFAULT_STRESS_TESTS)
+    ap.add_argument("--stress-time", type=float, default=config.DEFAULT_STRESS_TIME, help="секунд стресса на задачу")
+    ap.add_argument("--budget", type=int, default=config.DEFAULT_TASK_BUDGET, help="токенов на задачу за запуск")
+    ap.add_argument("--total-budget", type=int, default=config.DEFAULT_TOTAL_BUDGET,
                     help="общий токенный бюджет текущего запуска (0 = без ограничения; по умолчанию 80 000)")
-    ap.add_argument("--round-reserve", type=int, default=ROUND_TOKEN_RESERVE,
+    ap.add_argument("--round-reserve", type=int, default=config.ROUND_TOKEN_RESERVE,
                     help="консервативный резерв токенов на один LLM-раунд")
-    ap.add_argument("--spec-reserve", type=int, default=SPEC_TOKEN_RESERVE,
+    ap.add_argument("--spec-reserve", type=int, default=config.SPEC_TOKEN_RESERVE,
                     help="консервативный резерв токенов на одну некэшированную Spec-фазу")
-    ap.add_argument("--parallel", type=int, default=3, help="задач одновременно")
-    ap.add_argument("-j", "--workers", type=int, default=0, help="потоков на прогон тестов (0 = ядра / число задач)")
+    ap.add_argument("--parallel", type=int, default=config.DEFAULT_PARALLEL, help="задач одновременно")
+    ap.add_argument("-j", "--workers", type=int, default=config.DEFAULT_WORKERS,
+                    help="потоков на прогон тестов (0 = ядра / число задач)")
     ap.add_argument("--no-stress", action="store_true")
     ap.add_argument("--no-cot", action="store_true")
     ap.add_argument("--no-experts", action="store_true")
@@ -273,7 +265,7 @@ def main(argv=None, *, prog=None) -> int:
                               help="добавить проверку гипотез отдельным LLM-запросом (дороже)")
     critic_group.add_argument("--no-critic", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--no-repair", action="store_true", help="не чинить генераторы по ошибке или слабому TLE")
-    ap.add_argument("--repair-limit", type=int, default=1,
+    ap.add_argument("--repair-limit", type=int, default=config.DEFAULT_REPAIR_LIMIT,
                     help="максимум LLM-ремонтов генератора в одном раунде (по умолчанию 1)")
     ap.add_argument("--oneshot", action="store_true", help="Аналитик и Writer одним запросом")
     ap.add_argument("--respec", action="store_true", help="перегенерировать validator/gen/checker")
@@ -298,7 +290,7 @@ def main(argv=None, *, prog=None) -> int:
         a.pairs = set()
     if a.workers <= 0:  # ядра делим между одновременно идущими задачами
         n_tasks = len(task_dirs(a.problems, a.tasks)) or 1
-        a.workers = max(2, (os.cpu_count() or 4) // min(a.parallel, n_tasks))
+        a.workers = max(config.MIN_TEST_WORKERS, (os.cpu_count() or config.FALLBACK_CPU_COUNT) // min(a.parallel, n_tasks))
     try:
         manifest.load(a.problems)
     except ValueError as e:  # битый problems/submission.json: падаем до того, как потратить токены

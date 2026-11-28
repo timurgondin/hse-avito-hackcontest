@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from agent import llm, prompts
 from agent.agents.context import context
-from agent.config import ANALYST_TOKENS, SALVAGE_TOKENS, Config
+from agent.config import ANALYST_TOKENS, MEMORY_LOW_TEST_COUNT, SALVAGE_TOKENS, SINGLE_TEST_DUP_LIMIT, Config
 from agent.judge import Judge
 from agent.models import Hypothesis
 from agent.parsing import parse_hypotheses
@@ -47,7 +47,8 @@ def format_memory(results: list[dict], tl: float) -> str:
                          "построй допустимый тест для той же причины"
                          + (f" ({'; '.join(details)})" if details else ""))
         elif r["bad_why"] and r["verdicts"].get("BAD_TEST", 0) * 2 >= r["tests"]:
-            lines.append(f"{head} → правильное решение падает на этих тестах, значит они нарушают условие: {r['bad_why']}. "
+            lines.append(f"{head} → правильное решение падает на этих тестах, значит они нарушают условие: "
+                         f"{r['bad_why']}. "
                          "Гипотеза НЕ ПРОВЕРЕНА: исправь вход"
                          + (f" ({'; '.join(details)})" if details else ""))
         elif r["verdicts"].get("CHECKER_ERROR", 0):
@@ -56,7 +57,7 @@ def format_memory(results: list[dict], tl: float) -> str:
         else:
             v = ", ".join(f"{k} {c}" for k, c in r["verdicts"].items())
             msg = f"{head} → {r['tests']} тестов, вердикты [{v}]"
-            if r["tests"] <= 2 and r.get("dups", 0) >= 3:
+            if r["tests"] <= MEMORY_LOW_TEST_COUNT and r.get("dups", 0) >= SINGLE_TEST_DUP_LIMIT:
                 msg += " (генератор печатал один и тот же тест при любом seed, гипотеза толком не проверена)"
             if r["type"] == "TLE" or r["cls"] == "tle":
                 msg += (f"; максимум времени неправильного {r['max_cpu']:.2f} с "
@@ -100,6 +101,7 @@ def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tupl
         repaired_hyps = parse_hypotheses(text2, with_code=False)[: cfg.n_hyp]
         if any(complete_hypothesis(h) for h in repaired_hyps):
             hyps = repaired_hyps
-    if not hyps:  # формат не соблюдён: раунд уже оплачен, пусть Writer ищет малый контрпример; в памяти видно, что это фолбэк
+    if not hyps:
+        # При нарушенном формате сохраняем в памяти гипотезу для аварийного поиска.
         hyps = [Hypothesis(1, "logic", "WA", "аварийный поиск малого допустимого контрпримера")]
     return hyps, usage, text

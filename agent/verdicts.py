@@ -11,18 +11,19 @@ runs/verdicts.jsonl — точность нашего судьи относит�
 from __future__ import annotations
 
 import hashlib
-import json
 import sys
 import time
 from pathlib import Path
 
+from agent.config import PROBLEMS_DIR, VERDICTS_LOG
+from agent.logger import console, write_jsonl
 from agent.services import manifest
 
-LOG = Path("runs") / "verdicts.jsonl"
+LOG = VERDICTS_LOG
 KINDS = {"ok": "accepted", "fail": "rejected", "invalid": "rejected"}
 
 
-def record(kind: str, pairs: list[str], problems: Path = Path("problems")) -> None:
+def record(kind: str, pairs: list[str], problems: Path = PROBLEMS_DIR) -> None:
     tests = manifest.load(problems)
     LOG.parent.mkdir(exist_ok=True)
     with LOG.open("a") as f:
@@ -38,21 +39,20 @@ def record(kind: str, pairs: list[str], problems: Path = Path("problems")) -> No
             else:
                 note = "ок"
             tests[f"{pair}.in"] = KINDS[kind]
-            f.write(json.dumps({"ts": round(time.time()), "pair": pair, "verdict": kind, "test_sha1": sha},
-                               ensure_ascii=False) + "\n")
-            print(f"{pair}: {kind} → {KINDS[kind]} ({note})")
+            write_jsonl(f, {"pair": pair, "verdict": kind, "test_sha1": sha}, ts=round(time.time()))
+            console(f"{pair}: {kind} → {KINDS[kind]} ({note})")
     manifest.save(tests, problems)
 
 
-def summary(problems: Path = Path("problems")) -> None:
+def summary(problems: Path = PROBLEMS_DIR) -> None:
     tests = manifest.load(problems)
     key = lambda s: tuple(int(x) for x in s.split("-"))  # noqa: E731
     for status in manifest.STATUSES:
         pairs = sorted((n[:-3] for n, s in tests.items() if s == status), key=key)
-        print(f"{status:<10} {len(pairs):>3}  {' '.join(pairs)}")
+        console(f"{status:<10} {len(pairs):>3}  {' '.join(pairs)}")
     judged = [s for s in tests.values() if s != "candidate"]
     if judged:
-        print(f"Точность нашего судьи: система засчитала {judged.count('accepted')} из {len(judged)} сданных взломов")
+        console(f"Точность нашего судьи: система засчитала {judged.count('accepted')} из {len(judged)} сданных взломов")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         kind, pairs = argv[0], argv[1:]
         if kind not in KINDS or not pairs or any(len(p.split("-")) != 2 for p in pairs):
-            print(__doc__)
+            console(__doc__)
             return 1
         record(kind, pairs)
     except ValueError as e:  # битый problems/submission.json

@@ -7,7 +7,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from agent.config import GEN_TIMEOUT, TLE_CONFIRM_RUNS
+from agent.config import (BATCHES_PER_WORKER, DUP_STOP_COUNT, DUP_TEST_RATIO, FIRST_BATCH_SIZE, GEN_TIMEOUT,
+                          INVALID_STOP_TESTS, SINGLE_TEST_DUP_LIMIT, TLE_CONFIRM_RUNS)
 from agent.judge import PYTHON, TOOL_ENV, Judge, last_line, run
 from agent.models import Hypothesis, HypResult
 from agent.services.gen_prep import prepare_generator, repair_stdlib_imports
@@ -103,18 +104,20 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
             if res.gen_errors >= 1 and res.tests == 0:
                 res.stop = "генератор падает"
                 break
-            if res.tests >= 20 and res.verdicts.get("INVALID", 0) == res.tests:
+            if res.tests >= INVALID_STOP_TESTS and res.verdicts.get("INVALID", 0) == res.tests:
                 res.stop = "все тесты невалидны"
                 break
             # Для обычных гипотез одинаковые seed не дают нового покрытия. Для TLE один и тот же
             # максимальный вход допустим, поэтому просто не считаем это ошибкой генератора.
-            if not is_tle_hypothesis and res.tests == 1 and res.dups >= 3:
+            if not is_tle_hypothesis and res.tests == 1 and res.dups >= SINGLE_TEST_DUP_LIMIT:
                 res.stop = "генератор не зависит от seed"
                 break
-            if not is_tle_hypothesis and res.dups >= 20 and res.dups > 3 * res.tests:
+            if not is_tle_hypothesis and res.dups >= DUP_STOP_COUNT and res.dups > DUP_TEST_RATIO * res.tests:
                 res.stop = "генератор повторяется"
                 break
-            size = 3 if seed < first_seed - 1 + 3 else 2 * workers  # первая пачка маленькая: повтор виден сразу
+            # Первая пачка маленькая: повтор виден сразу.
+            size = (FIRST_BATCH_SIZE if seed < first_seed - 1 + FIRST_BATCH_SIZE
+                    else BATCHES_PER_WORKER * workers)
             batch = list(range(seed + 1, min(seed + size, last) + 1))
             seed = batch[-1]
             stat_k = alive[0]

@@ -11,6 +11,7 @@ from agent.agents.critic import critic
 from agent.agents.generator import oneshot, repair_feedback, repair_generator, writer
 from agent.config import Config
 from agent.judge import Judge
+from agent.logger import console
 from agent.models import Hypothesis, HypResult
 from agent.services.executor import execute
 from agent.services.planner import route
@@ -18,7 +19,7 @@ from agent.services.planner import route
 
 def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir: Path, cfg: Config,
            trust_wa: bool, lock: threading.Lock, others: list[str] | None = None,
-           force_save: bool | set[str] | None = None, log=print) -> dict:
+           force_save: bool | set[str] | None = None, log=console) -> dict:
     """Один раунд атаки на пару (j.n, k). Возвращает запись для лога; memory пополняется итогами гипотез."""
     workdir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -50,7 +51,8 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         memory.append({
             "cls": rd["cls"], "type": rd["type"], "trigger": rd["trigger"],
             "mechanism": h.mechanism, "construction": h.construction, "cost": h.cost,
-            **{key: rd[key] for key in ("tests", "dups", "verdicts", "gen_errors", "gen_error", "analysis_error", "sample_ok",
+            **{key: rd[key] for key in ("tests", "dups", "verdicts", "gen_errors", "gen_error",
+                                        "analysis_error", "sample_ok",
                                         "max_cpu", "ref_cpu_at_max", "max_input_bytes", "best_input_bytes",
                                         "best_seed", "tle_checks", "tle_confirmed", "invalid_why", "bad_why",
                                         "needs_repair", "repair_reason")},

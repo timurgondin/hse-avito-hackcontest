@@ -5,11 +5,10 @@ import importlib.util
 import tempfile
 from pathlib import Path
 
+from agent.config import SPEC_CHECK_TIMEOUT, SPEC_GEN_SEEDS, SPEC_MIN_UNIQUE
 from agent.judge import PYTHON, TOOL_ENV, command, last_line, run, same_tokens
 from agent.problem import examples, source, statement
 
-
-GEN_SEEDS = 30
 
 def _load_check(code: str):
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
@@ -22,7 +21,8 @@ def _load_check(code: str):
     finally:
         Path(f.name).unlink(missing_ok=True)
 
-def check_gen(task: Path, gcode: str | None, vcode: str | None, ccode: str | None = None) -> tuple[list[str], list[str]]:
+def check_gen(task: Path, gcode: str | None, vcode: str | None,
+              ccode: str | None = None) -> tuple[list[str], list[str]]:
     """(проблемы генератора, проблемы checker'а на тестах генератора)."""
     if gcode is None:
         return ["нет блока ```python gen"], []
@@ -41,22 +41,23 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None, ccode: str | Non
     try:
         ref_cmd = command(source(task, "correct"))
         outs = set()
-        for seed in range(1, GEN_SEEDS + 1):
-            r = run([PYTHON, g.name, str(seed)], "", 10, env=TOOL_ENV)
+        for seed in range(1, SPEC_GEN_SEEDS + 1):
+            r = run([PYTHON, g.name, str(seed)], "", SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
             if r.status != "OK" or not r.out.strip():
                 gp.append(f"генератор на seed {seed}: {r.status}, {last_line(r.err) or 'пустой вывод'}")
                 break
             outs.add(r.out)
             if vcode:
-                vr = run([PYTHON, v.name], r.out, 10, env=TOOL_ENV)
+                vr = run([PYTHON, v.name], r.out, SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
                 if vr.status != "OK":
                     gp.append(f"генератор на seed {seed} выдал тест, который не прошёл валидатор "
                               f"({last_line(vr.err or vr.out)}):\n```\n{r.out[:600]}```")
                     break
-            ref = run(ref_cmd, r.out, 10)
+            ref = run(ref_cmd, r.out, SPEC_CHECK_TIMEOUT)
             if ref.status != "OK":
                 gp.append(f"правильное решение падает на тесте генератора (seed {seed}): {last_line(ref.err)}. "
-                          f"Значит тест нарушает условие, а валидатор это пропустил: почини оба.\n```\n{r.out[:600]}```")
+                          f"Значит тест нарушает условие, а валидатор это пропустил: почини оба.\n"
+                          f"```\n{r.out[:600]}```")
                 break
             if check is not None and not cp:
                 try:
@@ -69,8 +70,9 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None, ccode: str | Non
                 if not ok:
                     cp.append(f"checker отверг вывод правильного решения на тесте генератора (seed {seed}){ref_err}. "
                               f"Тест:\n```\n{r.out[:600]}```\nВывод правильного решения:\n```\n{ref.out[:600]}```")
-        if not gp and len(outs) < GEN_SEEDS * 2 // 3:
-            gp.append(f"генератор почти не меняется: {len(outs)} разных тестов на {GEN_SEEDS} seed. Генерируй параметры "
+        if not gp and len(outs) < SPEC_MIN_UNIQUE:
+            gp.append(f"генератор почти не меняется: {len(outs)} разных тестов на {SPEC_GEN_SEEDS} seed. "
+                      "Генерируй параметры "
                       f"случайно, а не выбирай тест из фиксированного списка")
     finally:
         Path(g.name).unlink(missing_ok=True)
@@ -89,12 +91,13 @@ def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | No
             f.write(vcode)
         try:
             for i, (inp, _) in enumerate(exs, 1):
-                r = run([PYTHON, f.name], inp, 10, env=TOOL_ENV)
+                r = run([PYTHON, f.name], inp, SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
                 if r.status != "OK":
                     why = "таймаут" if r.status == "TLE" else last_line(r.err or r.out) or f"код {r.code}"
-                    vp.append(f"Валидатор отклонил пример {i} из условия, хотя он заведомо корректен:\n```\n{inp[:1500]}```\n"
+                    vp.append(f"Валидатор отклонил пример {i} из условия, хотя он заведомо корректен:\n"
+                              f"```\n{inp[:1500]}```\n"
                               f"Причина: {why}")
-            r = run([PYTHON, f.name], "", 10, env=TOOL_ENV)
+            r = run([PYTHON, f.name], "", SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
             if r.status == "OK":
                 vp.append("Валидатор принял пустой тест, значит он почти ничего не проверяет")
         finally:
@@ -103,7 +106,7 @@ def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | No
     if not exs:
         return vp, cp
     ref_cmd = command(source(task, "correct"))
-    refs = [run(ref_cmd, inp, 10).out for inp, _ in exs]
+    refs = [run(ref_cmd, inp, SPEC_CHECK_TIMEOUT).out for inp, _ in exs]
 
     if ccode is None:
         if multi:

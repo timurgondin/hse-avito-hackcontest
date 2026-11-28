@@ -20,7 +20,6 @@ from agent.agents.analyst import analyst, format_memory
 from agent.agents.critic import critic
 from agent.agents.generator import oneshot, repair_feedback, repair_generator, writer
 from agent.config import Config
-from agent.judge import sandbox
 from agent.models import Hypothesis, HypResult
 from agent.parsing import extract_generator_code, parse_spec
 from agent.problem import source, statement

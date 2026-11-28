@@ -1,5 +1,9 @@
-"""Настройки раунда, резервы токенов и лимиты ролей."""
+"""Дефолты CLI, настройки ролей, исполнения, окружения и путей."""
+import os
+import shutil
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 ANALYST_TOKENS = 1400   # только короткие структурированные гипотезы, без длинного CoT
 CRITIC_TOKENS = 1200    # дополнительный, выключенный по умолчанию режим проверки
@@ -20,18 +24,130 @@ SPEC_TOKEN_RESERVE = 25_000
 DEFAULT_TOTAL_BUDGET = 80_000
 
 
+# Артефакты и логи.
+PROBLEMS_DIR = Path("problems")
+RUNS_DIR = Path("runs")
+MEMORY_DIR = RUNS_DIR / "memory"
+VERDICTS_LOG = RUNS_DIR / "verdicts.jsonl"
+RUN_LOG = "log.jsonl"
+SUBMISSION_FILE = "submission.json"
+SUBMISSION_ARCHIVE = "submit.zip"
+STATEMENT_FILE = "statement.md"
+FOUND_DIR = "found"
+
+# Значения CLI и настройки раунда.
+DEFAULT_ROUNDS = 3
+DEFAULT_HYPOTHESES = 2
+DEFAULT_TESTS = 200
+DEFAULT_TEST_TIME = 30.0
+DEFAULT_STRESS_TESTS = 3000
+DEFAULT_STRESS_TIME = 60.0
+DEFAULT_TASK_BUDGET = 60_000
+DEFAULT_PARALLEL = 3
+DEFAULT_WORKERS = 0
+DEFAULT_CONFIG_WORKERS = 4
+DEFAULT_REPAIR_LIMIT = 1
+MIN_TEST_WORKERS = 2
+FALLBACK_CPU_COUNT = 4
+
+# Модель и параметры запросов.
+LLM_MODEL = "Qwen/Qwen3-Coder-Next"
+LLM_DEFAULT_URL = "https://hack-contest.hse-hack-club.ru/v1"
+LLM_TIMEOUT = 300
+LLM_RETRIES = 4
+LLM_MAX_TOKENS = 2048
+LLM_TEMPERATURE = 0.2
+LLM_SMOKE_TOKENS = 64
+BASELINE_WORKERS = 4
+BASELINE_MAX_TOKENS = 4096
+GENERATOR_TEMPERATURE = 0
+SPEC_MAX_REPAIRS = 2
+SPEC_TOKENS = 6000
+SPEC_GEN_SEEDS = 30
+SPEC_MIN_UNIQUE = SPEC_GEN_SEEDS * 2 // 3
+SPEC_CHECK_TIMEOUT = 10
+
+# Маршрутизация и досрочное завершение гипотезы.
+TLE_MAX_TESTS = 5
+TLE_WORKERS = 1
+TLE_TIME_FACTOR = 2
+SEARCH_MAX_TESTS = 40
+SEARCH_TIME_FACTOR = 1.5
+INVALID_STOP_TESTS = 20
+SINGLE_TEST_DUP_LIMIT = 3
+DUP_STOP_COUNT = 20
+DUP_TEST_RATIO = 3
+FIRST_BATCH_SIZE = 3
+BATCHES_PER_WORKER = 2
+MEMORY_LOW_TEST_COUNT = 2
+
+# Судья и мониторинг процесса.
+DEFAULT_TL = 2.0
+DEFAULT_ML = 256.0
+CXX_COMPAT = ["-Wno-c++11-narrowing"]
+CXXFLAGS = ["-O2", "-std=c++17"]
+WRONG_TL = 1.5          # запас по времени стены для неверного решения
+CORRECT_TL = 3.0        # запас для эталона, который всё равно обязан уложиться в TL
+TLE_REF_MAX = 0.5       # для TLE нужен быстрый эталон
+JUDGE_TLE_REPEATS = 3   # число повторов после первого TLE внутри судьи
+VALIDATOR_TIMEOUT = 10.0
+OUT_LIMIT = 64 * 2**20
+POLL_START_DELAY = 0.0005
+POLL_MAX_DELAY = 0.005
+
+
 @dataclass
 class Config:
     cot: bool = True
     experts: bool = True
     oneshot: bool = False
-    n_hyp: int = 2
-    max_tests: int = 200
-    time_budget: float = 30.0
-    workers: int = 4
+    n_hyp: int = DEFAULT_HYPOTHESES
+    max_tests: int = DEFAULT_TESTS
+    time_budget: float = DEFAULT_TEST_TIME
+    workers: int = DEFAULT_CONFIG_WORKERS
     save: bool = True
     force_save: bool = False
     cross: bool = True
     critic: bool = False
     repair: bool = True
-    repair_limit: int = 1  # не больше одного дополнительного LLM-вызова на раунд
+    repair_limit: int = DEFAULT_REPAIR_LIMIT  # не больше одного дополнительного LLM-вызова на раунд
+
+
+def default_cxx() -> str:
+    """CXX из окружения; на маке ищем настоящий gcc из Homebrew (g++-15 и т.п.), потому что g++ там это clang."""
+    if os.environ.get("CXX"):
+        return os.environ["CXX"]
+    if sys.platform == "darwin":
+        for v in range(20, 9, -1):
+            if shutil.which(f"g++-{v}"):
+                return f"g++-{v}"
+    return "g++"
+
+def default_python() -> str:
+    """JUDGE_PYTHON из окружения; иначе текущий интерпретатор, если он не старше 3.11, иначе python3.11.
+
+    С Python 3.11 int() от строки длиннее 4300 цифр падает, как, вероятно, и в тест-системе (эталон задачи 9
+    вызывает sys.set_int_max_str_digits). Под 3.9 такой RE не воспроизвести."""
+    if os.environ.get("JUDGE_PYTHON"):
+        return os.environ["JUDGE_PYTHON"]
+    if hasattr(sys, "set_int_max_str_digits"):
+        return sys.executable
+    return shutil.which("python3.11") or sys.executable
+
+
+def llm_settings() -> tuple[str, Path]:
+    """Читается при загрузке клиента после dotenv."""
+    return os.environ.get("LLM_BASE_URL", LLM_DEFAULT_URL), Path(os.environ.get("LLM_LOG", RUNS_DIR / "llm_calls.jsonl"))
+
+
+def team_api_key() -> str | None:
+    return os.environ.get("TEAM_API_KEY")
+
+
+def judge_build_dir() -> Path:
+    return Path(os.environ.get("JUDGE_BUILD", "build"))
+
+
+def judge_tle_margin() -> float:
+    """Запас над TL для различения TLE и колебаний нагрузки."""
+    return float(os.environ.get("JUDGE_TLE_MARGIN", "1.05"))
