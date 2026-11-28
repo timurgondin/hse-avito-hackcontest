@@ -17,7 +17,7 @@ from pathlib import Path
 
 from agent.config import PROBLEMS_DIR, SUBMISSION_ARCHIVE
 from agent.services import manifest
-from agent.judge import input_limit
+from agent.problem import all_found, input_limit
 
 
 def choose(files: list[Path], statuses: dict[str, str], accepted_only: bool) -> tuple[list[Path], list[str]]:
@@ -45,7 +45,7 @@ def main(argv: list[str] | None = None) -> int:
         statuses = manifest.load()
     except ValueError as e:
         sys.exit(str(e))
-    files = sorted(PROBLEMS_DIR.glob("*/found/*.in"), key=lambda f: manifest.key(f.name))
+    files = sorted(all_found(PROBLEMS_DIR), key=lambda f: manifest.key(f.name))
     if a.tasks:
         files = [f for f in files if f.parent.parent.name in a.tasks]
     bad = [f for f in files if not manifest.NAME.match(f.name)]

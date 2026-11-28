@@ -4,6 +4,8 @@ import json
 import pytest
 
 from agent.judge import sandbox
+from agent.config import CHECKER_FILE, GENERATOR_FILE, SPEC_FILE, VALIDATOR_FILE
+from agent.problem import artifact_path
 from tests import snapshots as s
 
 
@@ -82,12 +84,51 @@ def test_judge_found(cli_repo, n):
     assert s.judge_found(cli_repo, n) == expected[n]
 
 
-@pytest.mark.parametrize("n", ("3", "4"))
+@pytest.mark.parametrize("n", s.TASKS)
 def test_cached_spec(cli_repo, n):
     expected = json.loads((s.GOLDEN / "smoke.json").read_text(encoding="utf-8"))
-    assert s.smoke(cli_repo, s.cached_args(n)) == expected[n]
+    actual = s.smoke(cli_repo, s.cached_args(n))
+    assert actual["returncode"] == 0
+    if n in expected:
+        assert actual == expected[n]
 
 
 def test_replayed_round(cli_repo):
     expected = json.loads((s.GOLDEN / "smoke.json").read_text(encoding="utf-8"))
     assert s.smoke(cli_repo, s.REPLAY_ARGS, replay=True) == expected["replay"]
+
+
+@pytest.mark.parametrize("n", s.TASKS)
+def test_migrated_artifacts(cli_repo, n):
+    task = cli_repo / "problems" / n
+    j = s.judge.Judge(task)
+    assert j.validator == artifact_path(task, VALIDATOR_FILE)
+    assert bool(j.check) == (n in {"3", "7"})
+    assert all(artifact_path(task, name).is_file() for name in (GENERATOR_FILE, SPEC_FILE))
+
+
+def test_legacy_artifact_reads_and_respec_writes(cli_repo, monkeypatch):
+    from agent.agents import spec
+
+    task = cli_repo / "problems" / "4"
+    names = (VALIDATOR_FILE, GENERATOR_FILE, SPEC_FILE)
+    legacy = {name: artifact_path(task, name).read_bytes() for name in names}
+    for name in names:
+        artifact_path(task, name).rename(task / name)
+    artifact_path(task, SPEC_FILE).parent.rmdir()
+    assert spec.build(task)["cached"]
+    assert s.judge.Judge(task).validator == task / VALIDATOR_FILE
+
+    answer = "MULTIPLE_ANSWERS: no\n" + "".join(
+        f"```python {name}\n{legacy[name].decode('utf-8')}```\n"
+        for name in (VALIDATOR_FILE, GENERATOR_FILE)
+    )
+    monkeypatch.setattr(s.llm, "ask", lambda *args, **kw: (answer, {"total_tokens": 13}))
+    built = spec.build(task, force=True)
+    assert built["validator"] and built["gen"] and not built["cached"]
+    assert spec.build(task)["cached"]
+    assert s.judge.Judge(task).validator == artifact_path(task, VALIDATOR_FILE)
+    for name, content in legacy.items():
+        assert (task / name).read_bytes() == content
+        assert artifact_path(task, name).exists()
+    assert not artifact_path(task, CHECKER_FILE).exists()

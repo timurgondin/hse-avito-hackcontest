@@ -8,6 +8,7 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
+from agent.problem import found_tests
 from .core import Judge, Verdict
 
 
@@ -32,7 +33,7 @@ def main(argv: list[str] | None = None, *, prog=None) -> int:
     j = Judge(a.task)
     jobs: list[tuple[Path, list[str] | None]] = [(t, a.k) for t in a.tests]
     if a.found:
-        for f in sorted((a.task / "found").glob("*.in")):
+        for f in found_tests(a.task):
             m = re.fullmatch(rf"{re.escape(j.n)}-(\d+)\.in", f.name)
             if m and m.group(1) in j.wrong:
                 jobs.append((f, [m.group(1)]))

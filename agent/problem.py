@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 
-from agent.config import DEFAULT_ML, DEFAULT_TL, STATEMENT_FILE
+from agent.config import ARTIFACTS_DIR, DEFAULT_ML, DEFAULT_TL, FOUND_DIR, STATEMENT_FILE
 
 LANG = {".py": "python", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp"}
 
@@ -64,3 +64,40 @@ def input_limit(task: Path) -> int | None:
     unit = (m.group(2) or "").lower()
     mult = 10**3 if unit[:1] in ("к", "k") else 10**6 if unit[:1] in ("м", "m") else 1
     return int(float(m.group(1).replace(",", ".")) * mult)
+
+
+def solution_files(task: Path) -> dict[str, Path]:
+    """Источники судьи в порядке имён, с последним совпадением для каждого номера."""
+    n = task.name
+    sources = {}
+    for f in sorted(task.glob(f"{n}-*.*")):
+        m = re.fullmatch(rf"{re.escape(n)}-(correct|\d+)\.(py|cpp|cc|cxx)", f.name)
+        if m:
+            sources[m.group(1)] = f
+    return sources
+
+
+def artifact_path(task: Path, name: str) -> Path:
+    return task / ARTIFACTS_DIR / name
+
+
+def readable_artifact(task: Path, name: str) -> Path:
+    """До первой пересборки читает старую раскладку внешних задач."""
+    path = artifact_path(task, name)
+    return path if path.parent.is_dir() else task / name
+
+
+def found_dir(task: Path) -> Path:
+    return task / FOUND_DIR
+
+
+def found_test(task: Path, k: str) -> Path:
+    return found_dir(task) / f"{task.name}-{k}.in"
+
+
+def found_tests(task: Path) -> list[Path]:
+    return sorted(found_dir(task).glob("*.in"))
+
+
+def all_found(problems: Path):
+    return problems.glob(f"*/{FOUND_DIR}/*.in")

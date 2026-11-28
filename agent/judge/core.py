@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import importlib.util
-import re
 import signal
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from agent.config import CORRECT_TL, JUDGE_TLE_REPEATS, OUT_LIMIT, TLE_REF_MAX, VALIDATOR_TIMEOUT, WRONG_TL
-from agent.problem import input_limit, limits
+from agent.config import (CHECKER_FILE, CORRECT_TL, JUDGE_TLE_REPEATS, OUT_LIMIT, TLE_REF_MAX,
+                          VALIDATOR_FILE, VALIDATOR_TIMEOUT, WRONG_TL)
+from agent.problem import found_test, input_limit, limits, readable_artifact, solution_files
 from .sandbox import HACKS, PYTHON, TLE_MARGIN, TOOL_ENV, Run, command, last_line, run, same_tokens
 
 
@@ -32,11 +32,7 @@ class Judge:
         self.n = self.task.name
         self.tl, self.ml = limits(self.task)
         self.max_input = input_limit(self.task)
-        srcs = {}
-        for f in sorted(self.task.glob(f"{self.n}-*.*")):
-            m = re.fullmatch(rf"{re.escape(self.n)}-(correct|\d+)\.(py|cpp|cc|cxx)", f.name)
-            if m:
-                srcs[m.group(1)] = f
+        srcs = solution_files(self.task)
         if "correct" not in srcs:
             raise FileNotFoundError(f"{self.task}: нет {self.n}-correct.*")
         # компилируем всё сразу: потом run() можно гонять из нескольких потоков
@@ -48,11 +44,12 @@ class Judge:
             except RuntimeError as e:  # одно несобравшееся решение не должно ронять всю задачу
                 self.broken[k] = str(e)
                 print(f"[judge] {srcs[k].name} не собрался, пропускаю:\n{e}", file=sys.stderr)
-        self.validator = self.task / "validator.py" if (self.task / "validator.py").exists() else None
+        validator = readable_artifact(self.task, VALIDATOR_FILE)
+        self.validator = validator if validator.exists() else None
         self.check = self._load_checker()
 
     def _load_checker(self):
-        path = self.task / "checker.py"
+        path = readable_artifact(self.task, CHECKER_FILE)
         if not path.exists():
             return None
         spec = importlib.util.spec_from_file_location(f"checker_{self.n}", path)
@@ -171,7 +168,7 @@ class Judge:
 
     def save(self, k: str, inp: str, force: bool = False) -> Path | None:
         """Кладёт взлом в problems/N/found/N-K.in. Существующий не трогает без force."""
-        path = self.task / "found" / f"{self.n}-{k}.in"
+        path = found_test(self.task, k)
         if path.exists() and not force:
             return None
         path.parent.mkdir(exist_ok=True)

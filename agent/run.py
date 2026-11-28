@@ -19,7 +19,7 @@ from agent.agents import spec
 from agent.config import Config
 from agent.judge import Judge
 from agent.logger import Logger
-from agent.problem import task_dirs
+from agent.problem import readable_artifact, task_dirs
 from agent.reporting import format_table
 from agent.services import manifest
 from agent.services.found import recheck_found
@@ -68,7 +68,7 @@ class Agent:
     # ---------- фаза 0
     def prepare(self, task: Path) -> None:
         n, a = task.name, self.a
-        spec_reserve = 0 if (task / "spec.json").exists() and not a.respec else a.spec_reserve
+        spec_reserve = 0 if readable_artifact(task, config.SPEC_FILE).exists() and not a.respec else a.spec_reserve
         if spec_reserve and not self.token_budget.reserve(spec_reserve):
             self.log(f"[{n}] общий бюджет не оставляет резерва на Spec-фазу")
             self.log.event(kind="global_budget", task=n, phase="spec")

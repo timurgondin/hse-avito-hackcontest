@@ -17,6 +17,7 @@ from pathlib import Path
 
 from agent.config import PROBLEMS_DIR, VERDICTS_LOG
 from agent.logger import console, write_jsonl
+from agent.problem import found_dir
 from agent.services import manifest
 
 LOG = VERDICTS_LOG
@@ -29,7 +30,7 @@ def record(kind: str, pairs: list[str], problems: Path = PROBLEMS_DIR) -> None:
     with LOG.open("a") as f:
         for pair in pairs:
             n, _, _k = pair.partition("-")
-            test = problems / n / "found" / f"{pair}.in"
+            test = found_dir(problems / n) / f"{pair}.in"
             sha = hashlib.sha1(test.read_bytes()).hexdigest()[:12] if test.exists() else None
             if kind != "ok" and test.exists():
                 test.rename(test.with_name(f"{test.name}.{kind}"))

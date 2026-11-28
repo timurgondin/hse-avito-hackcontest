@@ -34,6 +34,11 @@ SUBMISSION_FILE = "submission.json"
 SUBMISSION_ARCHIVE = "submit.zip"
 STATEMENT_FILE = "statement.md"
 FOUND_DIR = "found"
+ARTIFACTS_DIR = "artifacts"
+VALIDATOR_FILE = "validator.py"
+GENERATOR_FILE = "gen.py"
+CHECKER_FILE = "checker.py"
+SPEC_FILE = "spec.json"
 
 # Значения CLI и настройки раунда.
 DEFAULT_ROUNDS = 3

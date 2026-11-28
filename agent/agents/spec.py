@@ -5,18 +5,20 @@ import json
 from pathlib import Path
 
 from agent import llm, prompts
-from agent.config import SPEC_MAX_REPAIRS, SPEC_TOKENS
+from agent.config import CHECKER_FILE, GENERATOR_FILE, SPEC_FILE, SPEC_MAX_REPAIRS, SPEC_TOKENS, VALIDATOR_FILE
 from agent.logger import console
 from agent.parsing import parse_spec as parse
-from agent.problem import statement
+from agent.problem import artifact_path, readable_artifact, statement
 from agent.services.spec_check import check_gen, selfcheck
 
 
 def build(task: Path, force: bool = False, log=console) -> dict:
     """Готовит validator/checker для задачи. Возвращает {"multi", "validator", "checker", "tokens", "cached"}."""
-    meta_path = task / "spec.json"
-    if meta_path.exists() and not force:
-        return {**json.loads(meta_path.read_text()), "tokens": 0, "cached": True}
+    cached = readable_artifact(task, SPEC_FILE)
+    if cached.exists() and not force:
+        return {**json.loads(cached.read_text()), "tokens": 0, "cached": True}
+    meta_path = artifact_path(task, SPEC_FILE)
+    meta_path.parent.mkdir(exist_ok=True)
     # Удаляем кэш перед пересборкой, чтобы после обрыва по квоте Spec начался заново.
     meta_path.unlink(missing_ok=True)
 
@@ -42,17 +44,17 @@ def build(task: Path, force: bool = False, log=console) -> dict:
                  {"role": "user", "content": prompts.SPEC_REPAIR.format(
                      problems="\n".join(f"- {p}" for p in vp + gp + cp))}]
 
-    for name in ("validator.py", "gen.py", "checker.py"):
-        (task / name).unlink(missing_ok=True)
+    for name in (VALIDATOR_FILE, GENERATOR_FILE, CHECKER_FILE):
+        artifact_path(task, name).unlink(missing_ok=True)
     has_v = vcode is not None and not vp
     has_g = gcode is not None and not gp
     has_c = ccode is not None and not cp
     if has_v:
-        (task / "validator.py").write_text(vcode, encoding="utf-8")
+        artifact_path(task, VALIDATOR_FILE).write_text(vcode, encoding="utf-8")
     if has_g:
-        (task / "gen.py").write_text(gcode, encoding="utf-8")
+        artifact_path(task, GENERATOR_FILE).write_text(gcode, encoding="utf-8")
     if has_c:
-        (task / "checker.py").write_text(ccode, encoding="utf-8")
+        artifact_path(task, CHECKER_FILE).write_text(ccode, encoding="utf-8")
     need_checker = bool(multi) or any("отличается" in p for p in cp)
     meta = {"multi": need_checker, "validator": has_v, "gen": has_g, "checker": has_c,
             "problems": vp + gp + cp}

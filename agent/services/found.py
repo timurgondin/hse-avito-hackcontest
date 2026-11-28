@@ -1,5 +1,6 @@
 """Перепроверка существующих контртестов по статусу манифеста."""
 from agent.judge import Judge
+from agent.problem import found_test
 from agent.services import manifest
 
 
@@ -8,7 +9,7 @@ def recheck_found(j: Judge, targets: list[str], submission: manifest.CandidateMa
                   status_by_pair: dict, log) -> None:
     n = j.n
     for k in targets:
-        f = j.task / "found" / f"{n}-{k}.in"
+        f = found_test(j.task, k)
         status = manifest.status_of(f, submission.tests) or "untracked"  # новый тест после отказа = candidate
         # Статусы в problems/submission.json: accepted — засчитан системой, candidate — наш проверенный взлом,
         # ещё не сдан или без вердикта, rejected — система отвергла (тест уже переименован verdicts.py).

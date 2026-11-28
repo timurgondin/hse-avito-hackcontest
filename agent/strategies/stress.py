@@ -3,16 +3,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from agent.config import GENERATOR_FILE
 from agent.judge import Judge
 from agent.logger import console
 from agent.models import HypResult
+from agent.problem import readable_artifact
 from agent.services.executor import execute
 
 
 def stress(j: Judge, broken: set, workdir: Path, *, tests: int, time_budget: float, workers: int, save: bool,
            trust_wa: bool, force_save: bool | set[str] = False, targets: list[str] | None = None,
            first_seed: int = 1, log=console) -> HypResult | None:
-    gen = j.task / "gen.py"
+    gen = readable_artifact(j.task, GENERATOR_FILE)
     if not gen.exists():
         return None
     workdir.mkdir(parents=True, exist_ok=True)
