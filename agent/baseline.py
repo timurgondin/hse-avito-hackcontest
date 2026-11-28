@@ -22,31 +22,13 @@ from agent import llm
 from agent.judge import Judge, last_line
 from agent.parsing import BASELINE_FENCE as FENCE, extract_test
 from agent.problem import LANG, source, statement, task_dirs
+from agent.prompts import load
 
 
-PROMPT = """Ты ищешь контртест (взлом) к неправильному решению олимпиадной задачи.
+PROMPT = load("baseline")
 
-## Условие
-{statement}
-
-## Правильное решение
-```{lang_c}
-{correct}
-```
-
-## Неправильное решение
-```{lang_w}
-{wrong}
-```
-
-Найди входные данные, на которых неправильное решение выдаёт неверный ответ, падает с ошибкой \
-или не укладывается в лимит времени, а правильное решение работает верно.
-Тест обязан строго соответствовать формату ввода и всем ограничениям из условия.
-{tail}"""
-
-TAIL_PLAIN = "Выведи только тест: один блок ``` с входными данными, без пояснений."
-TAIL_COT = ("Сначала кратко (до 10 строк) объясни, в чём ошибка неправильного решения и какой вход её проявит. "
-            "Затем выведи тест: один блок ``` с входными данными, без пояснений внутри блока.")
+TAIL_PLAIN = load("baseline_tail_plain")
+TAIL_COT = load("baseline_tail_cot")
 
 
 def build_prompt(task: Path, k: str, cot: bool) -> str:

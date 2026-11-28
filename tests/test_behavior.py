@@ -34,7 +34,11 @@ def test_prompt_constants():
     for name, value in s.raw_prompts().items():
         assert value.encode("utf-8") == (s.GOLDEN / "raw" / f"{name}.md").read_bytes(), name
     expected = {str(p.relative_to(s.GOLDEN / "raw").with_suffix("")) for p in (s.GOLDEN / "raw").rglob("*.md")}
-    assert s.raw_prompts().keys() == expected
+    archived = {name for name in expected if name.startswith("prompts/EXPERTS/")}
+    archived.add("prompts/EXPERTS_HEADER")
+    assert s.raw_prompts().keys() == expected - archived
+    assert not hasattr(s.prompts, "EXPERTS")
+    assert not hasattr(s.prompts, "EXPERTS_HEADER")
 
 
 def test_rendered_prompts():
