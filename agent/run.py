@@ -6,13 +6,15 @@
 
 Флаги для экспериментов (выключают приёмы по одному):
     --no-stress   без фазы 0          --no-cot      без рассуждений Аналитика
-    --no-experts  Writer без приёмов экспертов    --oneshot   Аналитик и Writer одним запросом
+    --no-experts  Writer без приёмов экспертов    --critic    дополнительная проверка гипотез вторым LLM-шагом
+    --no-repair   не чинить генератор по телеметрии    --oneshot Аналитик и Writer одним запросом
     --rounds 1    без обратной связи (Reflexion)
 
 Фазы (обход «вширь», чтобы дешёвые взломы появлялись раньше):
   0. на каждую задачу: Spec-агент (validator, gen, checker; кэш в problems/N/), перепроверка found/,
      стресс генератором gen.py против всех решений, 0 токенов
-  1..R. раунд r для каждой невзломанной пары всех задач: Аналитик → Роутер → Writer → судья → память
+  1..R. раунд r для каждой невзломанной пары всех задач: Аналитик → Writer → судья →
+     при необходимости один ремонт генератора по телеметрии → память. `--critic` добавляет проверку гипотез.
 Задачи обрабатываются параллельно (--parallel), пары внутри задачи по очереди.
 Память раундов: runs/memory/N-K.json. После остановки по квоте повторный запуск продолжит с того же места.
 Лог: runs/agent-<время>/log.jsonl, ответы модели и генераторы в папках пар.
@@ -35,7 +37,7 @@ from agent.judge import Judge
 MEMORY_DIR = Path("runs") / "memory"
 # Резерв токенов перед LLM-шагом (вход + выход) с запасом: параллельные задачи не должны вместе перескочить
 # часовую квоту, пока ни одна ещё не отчиталась о расходе.
-ROUND_TOKEN_RESERVE = 25_000
+ROUND_TOKEN_RESERVE = 18_000
 SPEC_TOKEN_RESERVE = 25_000
 DEFAULT_TOTAL_BUDGET = 80_000
 
@@ -60,7 +62,8 @@ class Agent:
         self.a = a
         self.cfg = attack.Config(cot=not a.no_cot, experts=not a.no_experts, oneshot=a.oneshot, n_hyp=a.hyp,
                                  max_tests=a.tests, time_budget=a.time, workers=a.workers,
-                                 save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross)
+                                 save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
+                                 critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit)
         self.submission = manifest.load(a.problems)
         self.manifest_lock = threading.Lock()
         self.rundir = Path("runs") / f"agent-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -351,7 +354,7 @@ def main(argv=None) -> int:
     ap.add_argument("--fresh-memory", action="store_true",
                     help="начать LLM-рассуждение по выбранным парам заново, не удаляя старые логи")
     ap.add_argument("--rounds", type=int, default=3, help="раундов на пару (суммарно по всем запускам)")
-    ap.add_argument("--hyp", type=int, default=3, help="гипотез за раунд")
+    ap.add_argument("--hyp", type=int, default=2, help="гипотез за раунд (для экономного прогона: 1)")
     ap.add_argument("--tests", type=int, default=200, help="seed на гипотезу")
     ap.add_argument("--time", type=float, default=30.0, help="секунд на гипотезу")
     ap.add_argument("--stress-tests", type=int, default=3000)
@@ -368,12 +371,19 @@ def main(argv=None) -> int:
     ap.add_argument("--no-stress", action="store_true")
     ap.add_argument("--no-cot", action="store_true")
     ap.add_argument("--no-experts", action="store_true")
+    critic_group = ap.add_mutually_exclusive_group()
+    critic_group.add_argument("--critic", action="store_true",
+                              help="добавить проверку гипотез отдельным LLM-запросом (дороже)")
+    critic_group.add_argument("--no-critic", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--no-repair", action="store_true", help="не чинить генераторы по ошибке или слабому TLE")
+    ap.add_argument("--repair-limit", type=int, default=1,
+                    help="максимум LLM-ремонтов генератора в одном раунде (по умолчанию 1)")
     ap.add_argument("--oneshot", action="store_true", help="Аналитик и Writer одним запросом")
     ap.add_argument("--respec", action="store_true", help="перегенерировать validator/gen/checker")
     ap.add_argument("--no-cross", action="store_true", help="не проверять тесты на других решениях задачи")
     ap.add_argument("--no-save", action="store_true", help="не писать в found/")
     a = ap.parse_args(argv)
-    if any(x < 0 for x in (a.budget, a.total_budget, a.round_reserve, a.spec_reserve)):
+    if any(x < 0 for x in (a.budget, a.total_budget, a.round_reserve, a.spec_reserve, a.repair_limit)):
         ap.error("токенные бюджеты и резервы не могут быть отрицательными")
     if a.pairs:
         bad = [p for p in a.pairs if not re.fullmatch(r"\d+-\d+", p)]
