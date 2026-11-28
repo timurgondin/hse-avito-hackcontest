@@ -1,0 +1,50 @@
+"""problems/submission.json — статус каждого нашего теста в тест-системе. Единственный источник правды.
+
+    accepted   система засчитала («Удачный взлом»): пара закрыта, тест не трогаем
+    candidate  наш взлом, проверен судьёй, вердикта системы ещё нет
+    rejected   система отвергла («Неудачный взлом» / «Некорректный тест»), файл переименован в .fail / .invalid
+
+Нет записи — тест не сдавали. candidate пишет run.py, вердикты системы — verdicts.py, читают run.py и pack.py.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+VERSION = 1
+STATUSES = ("accepted", "candidate", "rejected")
+NAME = re.compile(r"^\d+-\d+\.in$")
+
+
+def path(problems: Path = Path("problems")) -> Path:
+    return problems / "submission.json"
+
+
+def key(name: str) -> tuple[int, ...]:
+    """«10-2.in» → (10, 2): сортировка по номерам, а не по строке."""
+    return tuple(int(x) for x in name[: -len(".in")].split("-"))
+
+
+def load(problems: Path = Path("problems")) -> dict[str, str]:
+    """{"3-4.in": "accepted", ...}; пустой словарь, если файла нет."""
+    p = path(problems)
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise ValueError(f"не читается {p}: {e}") from e
+    tests = data.get("tests")
+    if data.get("version") != VERSION or not isinstance(tests, dict):
+        raise ValueError(f"{p}: ожидается {{'version': {VERSION}, 'tests': {{...}}}}")
+    bad = [f"{n}={s}" for n, s in tests.items() if not NAME.fullmatch(n) or s not in STATUSES]
+    if bad:
+        raise ValueError(f"{p}: неверные записи {' '.join(bad[:5])} (имя N-K.in, статус из {', '.join(STATUSES)})")
+    return dict(tests)
+
+
+def save(tests: dict[str, str], problems: Path = Path("problems")) -> None:
+    ordered = {n: tests[n] for n in sorted(tests, key=key)}
+    path(problems).write_text(json.dumps({"version": VERSION, "tests": ordered}, ensure_ascii=False, indent=2) + "\n",
+                              encoding="utf-8")

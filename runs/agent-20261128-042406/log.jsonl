@@ -1,0 +1,3 @@
+{"ts": 1795829046.4, "kind": "config", "problems": "problems", "tasks": ["3"], "pairs": ["3-2"], "retry_found": false, "rounds": 0, "hyp": 3, "tests": 200, "time": 30.0, "stress_tests": 3000, "stress_time": 60.0, "budget": 60000, "total_budget": 0, "round_reserve": 25000, "spec_reserve": 25000, "parallel": 3, "workers": 8, "no_stress": true, "no_cot": false, "no_experts": false, "oneshot": false, "respec": false, "no_cross": false, "no_save": false}
+{"ts": 1795829046.4, "kind": "spec", "task": "3", "multi": true, "validator": true, "gen": true, "checker": true, "problems": [], "tokens": 0, "cached": true}
+{"ts": 1795829046.4, "kind": "summary", "tokens": {"3": 0}, "total_tokens": 0, "stats": {}, "quota_hit": false, "minutes": 0.0, "status": {}}

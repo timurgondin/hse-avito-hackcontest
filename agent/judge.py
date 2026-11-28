@@ -71,13 +71,39 @@ CXX = _default_cxx()
 # и сужение типов в {...} как предупреждение, а не ошибка, как в gcc.
 CXX_COMPAT = ["-Wno-c++11-narrowing"]
 CXXFLAGS = ["-O2", "-std=c++17"]
-PYTHON = os.environ.get("JUDGE_PYTHON", sys.executable)
+
+
+def _default_python() -> str:
+    """JUDGE_PYTHON из окружения; иначе текущий интерпретатор, если он не старше 3.11, иначе python3.11.
+
+    С Python 3.11 int() от строки длиннее 4300 цифр падает, как, вероятно, и в тест-системе (эталон задачи 9
+    вызывает sys.set_int_max_str_digits). Под 3.9 такой RE не воспроизвести."""
+    if os.environ.get("JUDGE_PYTHON"):
+        return os.environ["JUDGE_PYTHON"]
+    if hasattr(sys, "set_int_max_str_digits"):
+        return sys.executable
+    return shutil.which("python3.11") or sys.executable
+
+
+PYTHON = _default_python()
 # Наши генераторы и валидаторы запускаем без лимита Python в 4300 цифр. Решениям окружение не меняем:
 # для них падение на длинном числе и есть возможный RE в системе.
 TOOL_ENV = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
 if hasattr(sys, "set_int_max_str_digits"):  # checker работает в процессе агента
     sys.set_int_max_str_digits(0)
 BUILD = Path(os.environ.get("JUDGE_BUILD", "build"))
+
+# Python-решения запускаем через обёртку: эталон задачи 9 вызывает sys.set_int_max_str_digits, которого нет
+# до Python 3.10. На старом интерпретаторе обёртка подставляет пустую функцию, на новом ничего не меняет.
+_PYTHON_BOOTSTRAP = "\n".join((
+    "import os, runpy, sys",
+    "if not hasattr(sys, 'set_int_max_str_digits'):",
+    "    sys.set_int_max_str_digits = lambda _limit: None",
+    "_path = sys.argv[1]",
+    "sys.argv = [_path, *sys.argv[2:]]",
+    "sys.path.insert(0, os.path.dirname(_path))",
+    "runpy.run_path(_path, run_name='__main__')",
+))
 
 WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; TLE, если CPU >= 0.9 от этого
 CORRECT_TL = 3.0       # эталону даём 3*TL на всякий случай, но тест годен, только если он уложился в TL
@@ -150,7 +176,7 @@ class Verdict:
         return self.verdict in HACKS
 
 
-def run(cmd: list[str], inp: str, timeout: float, env: dict | None = None) -> Run:
+def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None = None) -> Run:
     """Запускает процесс и меряет CPU и память именно этого ребёнка (через wait4)."""
     with tempfile.TemporaryFile() as fin, tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
         fin.write(inp.encode())
@@ -199,10 +225,11 @@ def limits(task: Path) -> tuple[float, float]:
             float(ml.group(1)) if ml else 256.0)
 
 
-# «Размер входа не превышает 1 Мб» и т.п. Единицы десятичные (1 Мб = 10^6 байт): так строже.
+# «Размер входа не превышает 1 Мб», «объём входных данных не более 512 килобайт» и т.п.
+# Единицы десятичные (1 Мб = 10^6 байт, даже если написано МиБ): так строже, тест точно влезет.
 _INPUT_LIMIT = re.compile(
     r"(?:размер|объ[её]м)\s+(?:всего\s+)?(?:входа|ввода|входного\s+файла|входных\s+данных)[^.\n]{0,40}?"
-    r"(\d+(?:[.,]\d+)?)\s*(к|м|k|m)?(?:и?б\b|байт|i?b\b|bytes?)", re.I)
+    r"(\d+(?:[.,]\d+)?)\s*(кило|мега|kilo|mega|к|м|k|m)?(?:и?б\b|байт|i?b\b|bytes?)", re.I)
 
 
 def input_limit(task: Path) -> int | None:
@@ -210,7 +237,8 @@ def input_limit(task: Path) -> int | None:
     m = _INPUT_LIMIT.search((task / "statement.md").read_text(encoding="utf-8"))
     if not m:
         return None
-    mult = {"к": 10**3, "k": 10**3, "м": 10**6, "m": 10**6}.get((m.group(2) or "").lower(), 1)
+    unit = (m.group(2) or "").lower()
+    mult = 10**3 if unit[:1] in ("к", "k") else 10**6 if unit[:1] in ("м", "m") else 1
     return int(float(m.group(1).replace(",", ".")) * mult)
 
 
@@ -244,7 +272,7 @@ def _compile(src: Path, out: Path) -> subprocess.CompletedProcess:
 
 def command(src: Path) -> list[str]:
     if src.suffix == ".py":
-        return [PYTHON, str(src.resolve())]
+        return [PYTHON, "-c", _PYTHON_BOOTSTRAP, str(src.resolve())]
     if src.suffix in (".cpp", ".cc", ".cxx"):
         BUILD.mkdir(exist_ok=True)
         digest = hashlib.sha1(src.read_bytes() + " ".join([CXX, *CXXFLAGS]).encode()).hexdigest()[:10]
