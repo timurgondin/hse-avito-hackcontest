@@ -74,7 +74,7 @@ def parse_hypotheses(text: str, with_code: bool, *, preserve_indices: bool = Fal
                 hyps.append(Hypothesis(len(hyps) + 1, "logic", "WA", "", code=code))
     return hyps
 
-def _strip_label(code: str) -> str:
+def strip_label(code: str) -> str:
     """Модель иногда пишет метку («generator 1») первой строкой кода вместо заголовка: убираем её."""
     lines = code.split("\n")
     first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
@@ -82,18 +82,18 @@ def _strip_label(code: str) -> str:
         return "\n".join(lines[first + 1:])
     return code
 
-def _extract_generator_code(text: str) -> str:
+def extract_generator_code(text: str) -> str:
     """Берёт Python как из fenced-блока, так и из намеренно простого ответа Writer-а без Markdown."""
     blocks = [code for info, code in fenced(text) if info in ("python", "py", "python3", "")]
     if blocks:
         preferred = next((code for code in blocks if "sys.argv" in code or "print(" in code or ".write(" in code),
                          blocks[0])
-        return _strip_label(preferred)
+        return strip_label(preferred)
     lines = text.splitlines()
     start = next((i for i, line in enumerate(lines)
                   if re.match(r"\s*(?:#!|from\s+[A-Za-z_]|import\s+[A-Za-z_]|def\s+[A-Za-z_]|[A-Za-z_]\w*\s*=)",
                               line)), None)
-    return _strip_label("\n".join(lines[start:])) if start is not None else ""
+    return strip_label("\n".join(lines[start:])) if start is not None else ""
 
 
 _KEYS = (("validator", "validator"), ("валидатор", "validator"), ("checker", "checker"), ("чекер", "checker"),

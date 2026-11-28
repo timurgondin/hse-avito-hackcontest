@@ -15,7 +15,16 @@ from unittest.mock import patch
 
 os.environ["PYTHON_DOTENV_DISABLED"] = "1"
 
-from agent import attack, baseline, common, judge, llm, prompts, run, spec
+from agent import baseline, judge, llm, prompts, run
+from agent.agents.analyst import analyst, format_memory
+from agent.agents.critic import critic
+from agent.agents.generator import oneshot, repair_feedback, repair_generator, writer
+from agent.config import Config
+from agent.models import Hypothesis, HypResult
+from agent.parsing import extract_generator_code, parse_spec
+from agent.problem import source, statement
+from agent.services.gen_prep import prepare_generator, repair_stdlib_imports
+from agent.services.static_signals import static_signals as code_signals
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNS = ROOT / "runs"
@@ -93,28 +102,28 @@ def raw_prompts() -> dict[str, str]:
 
 def rendered_prompts() -> dict[str, str]:
     j = judge_context("4")
-    h = attack.Hypothesis(1, "logic", "WA", "малый рюкзак", "неверный переход", "два предмета", "неприменимо")
-    r = attack.HypResult(1, h.cls, h.type, h.trigger, tests=2, verdicts={"OK": 2}, sample_ok="1 2\n1\n1\n")
+    h = Hypothesis(1, "logic", "WA", "малый рюкзак", "неверный переход", "два предмета", "неприменимо")
+    r = HypResult(1, h.cls, h.type, h.trigger, tests=2, verdicts={"OK": 2}, sample_ok="1 2\n1\n1\n")
     memory = [{**asdict(h), **asdict(r)}]
     rendered = {}
     for name, role, args in (
-        ("analyst-cot", attack.analyst, (j, "1", memory, attack.Config(), "analyst")),
-        ("analyst-none", attack.analyst, (j, "1", memory, attack.Config(cot=False), "analyst")),
-        ("critic", attack.critic, (j, "1", [h], attack.Config(), "critic")),
-        ("writer-advice", attack.writer, (j, "1", h, attack.Config(), "writer")),
-        ("writer-no-advice", attack.writer, (j, "1", h, attack.Config(experts=False), "writer")),
-        ("repair", attack.repair_generator, (j, "1", h, attack._repair_feedback(r, j), "repair")),
-        ("oneshot", attack.oneshot, (j, "1", memory, attack.Config(), "oneshot")),
+        ("analyst-cot", analyst, (j, "1", memory, Config(), "analyst")),
+        ("analyst-none", analyst, (j, "1", memory, Config(cot=False), "analyst")),
+        ("critic", critic, (j, "1", [h], Config(), "critic")),
+        ("writer-advice", writer, (j, "1", h, Config(), "writer")),
+        ("writer-no-advice", writer, (j, "1", h, Config(experts=False), "writer")),
+        ("repair", repair_generator, (j, "1", h, repair_feedback(r, j), "repair")),
+        ("oneshot", oneshot, (j, "1", memory, Config(), "oneshot")),
     ):
         captured = []
         invoke(role, "", *args, calls=captured)
         rendered[name] = captured[0]["messages"][0]["content"]
 
     captured = []
-    invoke(attack.analyst, "", j, "1", memory, attack.Config(), "analyst", calls=captured, finish="length")
+    invoke(analyst, "", j, "1", memory, Config(), "analyst", calls=captured, finish="length")
     rendered["analyst-salvage"] = captured[1]["messages"][-1]["content"]
-    rendered["memory"] = prompts.MEMORY.format(items=attack.format_memory(memory, j.tl))
-    rendered["spec"] = prompts.SPEC.format(statement=common.statement(j.task))
+    rendered["memory"] = prompts.MEMORY.format(items=format_memory(memory, j.tl))
+    rendered["spec"] = prompts.SPEC.format(statement=statement(j.task))
     rendered["spec-repair"] = prompts.SPEC_REPAIR.format(problems="- валидатор отклонил пример")
     rendered["baseline-plain"] = baseline.build_prompt(j.task, "1", False)
     rendered["baseline-cot"] = baseline.build_prompt(j.task, "1", True)
@@ -122,14 +131,14 @@ def rendered_prompts() -> dict[str, str]:
 
 
 def parsed_answers() -> dict:
-    cfg = attack.Config()
+    cfg = Config()
     hs = {}
     result = {}
     for f in sorted(RUNS.glob("**/r*-analyst.md")):
         j = judge_context(f.parent.name.split("-")[0])
         k = f.parent.name.split("-")[1]
         answer = read(f)
-        hyps, _, _ = invoke(attack.analyst, answer, j, k, [], cfg, "analyst")
+        hyps, _, _ = invoke(analyst, answer, j, k, [], cfg, "analyst")
         hs[f] = hyps
         result[str(f.relative_to(ROOT))] = [asdict(h) for h in hyps]
     for f in sorted(RUNS.glob("**/r*-*.md")):
@@ -139,12 +148,12 @@ def parsed_answers() -> dict:
             continue
         answer = read(f)
         if name == "writer":
-            result[rel] = attack._extract_generator_code(answer)
+            result[rel] = extract_generator_code(answer)
             continue
         n, k = f.parent.name.split("-")
         j = judge_context(n)
         if name == "oneshot":
-            hyps, _, _ = invoke(attack.oneshot, answer, j, k, [], cfg, "oneshot")
+            hyps, _, _ = invoke(oneshot, answer, j, k, [], cfg, "oneshot")
             result[rel] = [asdict(h) for h in hyps]
             continue
         match = re.fullmatch(r"h(\d+)-(writer|repair)", name)
@@ -152,9 +161,9 @@ def parsed_answers() -> dict:
             idx, role = match.groups()
             h = next(h for h in hs[f.with_name(f"{rnd}-analyst.md")] if h.idx == int(idx))
             if role == "writer":
-                result[rel] = invoke(attack.writer, answer, j, k, h, cfg, role)[0]
+                result[rel] = invoke(writer, answer, j, k, h, cfg, role)[0]
             else:
-                result[rel] = invoke(attack.repair_generator, answer, j, k, h, "телеметрия", role)[0]
+                result[rel] = invoke(repair_generator, answer, j, k, h, "телеметрия", role)[0]
 
     critiques = sorted(RUNS.glob("**/r*-critic.md"))
     if critiques:
@@ -164,13 +173,13 @@ def parsed_answers() -> dict:
     for key, answer, f in critique_fixtures:
         n, k = f.parent.name.split("-")
         orig = hs[f.with_name(f.name.replace("-critic", "-analyst"))]
-        hyps, _, _ = invoke(attack.critic, answer, judge_context(n), k, orig, cfg, "critic")
+        hyps, _, _ = invoke(critic, answer, judge_context(n), k, orig, cfg, "critic")
         result[key] = [asdict(h) for h in hyps]
 
     for f in sorted(RUNS.glob("baseline-*.jsonl")):
         answers = [r["answer"] for line in read(f).splitlines() if "answer" in (r := json.loads(line))]
         result[str(f.relative_to(ROOT))] = [
-            {"spec": spec.parse(answer), "test": baseline.extract_test(answer)} for answer in answers
+            {"spec": parse_spec(answer), "test": baseline.extract_test(answer)} for answer in answers
         ]
     return result
 
@@ -178,8 +187,8 @@ def parsed_answers() -> dict:
 def generator_prep() -> dict:
     return {
         str(f.relative_to(ROOT)): {
-            "prepare": attack.prepare_generator(read(f)),
-            "imports": attack._repair_stdlib_imports(read(f)),
+            "prepare": prepare_generator(read(f)),
+            "imports": repair_stdlib_imports(read(f)),
         }
         for f in sorted(RUNS.glob("**/*.py"))
     }
@@ -187,8 +196,8 @@ def generator_prep() -> dict:
 
 def static_signals() -> dict:
     return {
-        f"{n}-{k}": attack._static_signals(
-            common.source(ROOT / "problems" / n, k), common.source(ROOT / "problems" / n, "correct")
+        f"{n}-{k}": code_signals(
+            source(ROOT / "problems" / n, k), source(ROOT / "problems" / n, "correct")
         )
         for n in TASKS for k in map(str, range(1, 6))
     }

@@ -31,8 +31,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from agent import attack, llm, manifest, spec
-from agent.config import DEFAULT_TOTAL_BUDGET, ROUND_TOKEN_RESERVE, SPEC_TOKEN_RESERVE
+from agent import llm, manifest
+from agent.agents import spec
+from agent.strategies.stress import stress
+from agent.strategies.targeted import round_
+from agent.config import DEFAULT_TOTAL_BUDGET, ROUND_TOKEN_RESERVE, SPEC_TOKEN_RESERVE, Config
 from agent.judge import Judge
 from agent.problem import task_dirs
 
@@ -52,7 +55,7 @@ def save_mem(name: str, data: dict) -> None:
 class Agent:
     def __init__(self, a):
         self.a = a
-        self.cfg = attack.Config(cot=not a.no_cot, experts=not a.no_experts, oneshot=a.oneshot, n_hyp=a.hyp,
+        self.cfg = Config(cot=not a.no_cot, experts=not a.no_experts, oneshot=a.oneshot, n_hyp=a.hyp,
                                  max_tests=a.tests, time_budget=a.time, workers=a.workers,
                                  save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
                                  critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit)
@@ -204,7 +207,7 @@ class Agent:
             return
         st = load_mem(f"{n}-stress")
         before = set(broken)
-        r = attack.stress(j, broken, self.rundir / f"{n}-stress", tests=a.stress_tests, time_budget=a.stress_time,
+        r = stress(j, broken, self.rundir / f"{n}-stress", tests=a.stress_tests, time_budget=a.stress_time,
                           workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
                           force_save=self.overwrite_found[n], targets=targets, first_seed=st.get("seeds", 0) + 1,
                           log=self.log)
@@ -254,7 +257,7 @@ class Agent:
                 continue
             try:
                 targets = [x for x in j.wrong if x != k and self.wanted(n, x)]
-                rec = attack.round_(j, k, done + 1, memory, self.broken[n], self.rundir / f"{n}-{k}", self.cfg,
+                rec = round_(j, k, done + 1, memory, self.broken[n], self.rundir / f"{n}-{k}", self.cfg,
                                     self.trust_wa[n], self.locks[n], others=targets,
                                     force_save=self.overwrite_found[n], log=self.log)
             except llm.QuotaError as e:
