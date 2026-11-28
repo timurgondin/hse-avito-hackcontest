@@ -72,6 +72,11 @@ CXX = _default_cxx()
 CXX_COMPAT = ["-Wno-c++11-narrowing"]
 CXXFLAGS = ["-O2", "-std=c++17"]
 PYTHON = os.environ.get("JUDGE_PYTHON", sys.executable)
+# Наши генераторы и валидаторы запускаем без лимита Python в 4300 цифр. Решениям окружение не меняем:
+# для них падение на длинном числе и есть возможный RE в системе.
+TOOL_ENV = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+if hasattr(sys, "set_int_max_str_digits"):  # checker работает в процессе агента
+    sys.set_int_max_str_digits(0)
 BUILD = Path(os.environ.get("JUDGE_BUILD", "build"))
 
 WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; TLE, если CPU >= 0.9 от этого
@@ -145,13 +150,13 @@ class Verdict:
         return self.verdict in HACKS
 
 
-def run(cmd: list[str], inp: str, timeout: float) -> Run:
+def run(cmd: list[str], inp: str, timeout: float, env: dict | None = None) -> Run:
     """Запускает процесс и меряет CPU и память именно этого ребёнка (через wait4)."""
     with tempfile.TemporaryFile() as fin, tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
         fin.write(inp.encode())
         fin.seek(0)
         t0 = time.perf_counter()
-        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr)  # файлы, а не PIPE: без дедлоков
+        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=env)  # файлы, а не PIPE: без дедлоков
         killed, delay, hwm = "", 0.0005, None
         while True:
             pid, status, ru = os.wait4(p.pid, os.WNOHANG)
@@ -304,7 +309,7 @@ class Judge:
             return False, f"размер входа {size} байт больше лимита {self.max_input} байт из условия"
         if not self.validator:
             return None, ""
-        r = run([PYTHON, str(self.validator.resolve())], inp, VALIDATOR_TIMEOUT)
+        r = run([PYTHON, str(self.validator.resolve())], inp, VALIDATOR_TIMEOUT, env=TOOL_ENV)
         if r.status == "TLE":
             return False, "validator timeout"
         return r.code == 0, (r.err or r.out).strip()[-300:]

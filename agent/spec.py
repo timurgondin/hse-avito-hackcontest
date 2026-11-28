@@ -19,10 +19,10 @@ from pathlib import Path
 
 from agent import llm, prompts
 from agent.common import examples, source, statement
-from agent.judge import PYTHON, command, last_line, run, same_tokens
+from agent.judge import PYTHON, TOOL_ENV, command, last_line, run, same_tokens
 
 MAX_REPAIRS = 2
-MAX_TOKENS = 4000
+MAX_TOKENS = 6000
 GEN_SEEDS = 30
 
 
@@ -97,10 +97,18 @@ def _load_check(code: str):
         Path(f.name).unlink(missing_ok=True)
 
 
-def check_gen(task: Path, gcode: str | None, vcode: str | None) -> list[str]:
+def check_gen(task: Path, gcode: str | None, vcode: str | None, ccode: str | None = None) -> tuple[list[str], list[str]]:
+    """(проблемы генератора, проблемы checker'а на тестах генератора)."""
     if gcode is None:
-        return ["нет блока ```python gen"]
+        return ["нет блока ```python gen"], []
     gp: list[str] = []
+    cp: list[str] = []
+    check = None
+    if ccode:
+        try:
+            check = _load_check(ccode)
+        except Exception:  # noqa: BLE001  проблему загрузки сообщит selfcheck
+            check = None
     with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as g, \
             tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as v:
         g.write(gcode)
@@ -109,13 +117,13 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None) -> list[str]:
         ref_cmd = command(source(task, "correct"))
         outs = set()
         for seed in range(1, GEN_SEEDS + 1):
-            r = run([PYTHON, g.name, str(seed)], "", 10)
+            r = run([PYTHON, g.name, str(seed)], "", 10, env=TOOL_ENV)
             if r.status != "OK" or not r.out.strip():
                 gp.append(f"генератор на seed {seed}: {r.status}, {last_line(r.err) or 'пустой вывод'}")
                 break
             outs.add(r.out)
             if vcode:
-                vr = run([PYTHON, v.name], r.out, 10)
+                vr = run([PYTHON, v.name], r.out, 10, env=TOOL_ENV)
                 if vr.status != "OK":
                     gp.append(f"генератор на seed {seed} выдал тест, который не прошёл валидатор "
                               f"({last_line(vr.err or vr.out)}):\n```\n{r.out[:600]}```")
@@ -125,13 +133,24 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None) -> list[str]:
                 gp.append(f"правильное решение падает на тесте генератора (seed {seed}): {last_line(ref.err)}. "
                           f"Значит тест нарушает условие, а валидатор это пропустил: почини оба.\n```\n{r.out[:600]}```")
                 break
+            if check is not None and not cp:
+                try:
+                    ok = bool(check(r.out, ref.out, ref.out))
+                except Exception as e:  # noqa: BLE001
+                    ok = False
+                    ref_err = f" (исключение {type(e).__name__}: {e})"
+                else:
+                    ref_err = ""
+                if not ok:
+                    cp.append(f"checker отверг вывод правильного решения на тесте генератора (seed {seed}){ref_err}. "
+                              f"Тест:\n```\n{r.out[:600]}```\nВывод правильного решения:\n```\n{ref.out[:600]}```")
         if not gp and len(outs) < GEN_SEEDS * 2 // 3:
             gp.append(f"генератор почти не меняется: {len(outs)} разных тестов на {GEN_SEEDS} seed. Генерируй параметры "
                       f"случайно, а не выбирай тест из фиксированного списка")
     finally:
         Path(g.name).unlink(missing_ok=True)
         Path(v.name).unlink(missing_ok=True)
-    return gp
+    return gp, cp
 
 
 def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | None) -> tuple[list[str], list[str]]:
@@ -146,12 +165,12 @@ def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | No
             f.write(vcode)
         try:
             for i, (inp, _) in enumerate(exs, 1):
-                r = run([PYTHON, f.name], inp, 10)
+                r = run([PYTHON, f.name], inp, 10, env=TOOL_ENV)
                 if r.status != "OK":
                     why = "таймаут" if r.status == "TLE" else last_line(r.err or r.out) or f"код {r.code}"
                     vp.append(f"Валидатор отклонил пример {i} из условия, хотя он заведомо корректен:\n```\n{inp[:1500]}```\n"
                               f"Причина: {why}")
-            r = run([PYTHON, f.name], "", 10)
+            r = run([PYTHON, f.name], "", 10, env=TOOL_ENV)
             if r.status == "OK":
                 vp.append("Валидатор принял пустой тест, значит он почти ничего не проверяет")
         finally:
@@ -193,6 +212,7 @@ def build(task: Path, force: bool = False, log=print) -> dict:
     meta_path = task / "spec.json"
     if meta_path.exists() and not force:
         return {**json.loads(meta_path.read_text()), "tokens": 0, "cached": True}
+    meta_path.unlink(missing_ok=True)  # если прогон оборвётся (квота), следующий начнёт spec заново, а не возьмёт старый кэш
 
     msgs = [{"role": "user", "content": prompts.SPEC.format(statement=statement(task))}]
     tokens, multi, vcode, gcode, ccode = 0, None, None, None, None
@@ -205,7 +225,8 @@ def build(task: Path, force: bool = False, log=print) -> dict:
         # при починке модель может прислать только исправленные блоки
         vcode, gcode, ccode = v or vcode, g or gcode, c or ccode
         vp, cp = selfcheck(task, multi, vcode, ccode)
-        gp = check_gen(task, gcode, vcode if not vp else None)
+        gp, cp_gen = check_gen(task, gcode, vcode if not vp else None, ccode if not cp else None)
+        cp += cp_gen
         ok = lambda probs: "ok" if not probs else "FAIL"  # noqa: E731
         log(f"[{task.name}] spec #{attempt}: multi={multi} validator={ok(vp)} gen={ok(gp)} "
             f"checker={'нет' if ccode is None and not cp else ok(cp)} ({usage.get('total_tokens', 0)} ток.)")

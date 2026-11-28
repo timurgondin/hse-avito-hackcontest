@@ -21,11 +21,12 @@ from pathlib import Path
 
 from agent import llm, prompts
 from agent.common import code_block, fenced, source, statement
-from agent.judge import PYTHON, Judge, last_line, run
+from agent.judge import PYTHON, TOOL_ENV, Judge, last_line, run
 
-ANALYST_TOKENS = 1500
-WRITER_TOKENS = 3500
-ONESHOT_TOKENS = 3500
+ANALYST_TOKENS = 3000
+WRITER_TOKENS = 5000
+ONESHOT_TOKENS = 5000
+SALVAGE_TOKENS = 800
 GEN_TIMEOUT = 10.0
 
 
@@ -50,6 +51,7 @@ class HypResult:
     gen_error: str = ""
     verdicts: dict = field(default_factory=dict)   # вердикты основной цели
     hacked: dict = field(default_factory=dict)     # k -> {"verdict", "seed", "why", "saved"}
+    suspect: dict = field(default_factory=dict)    # k -> WA по checker'у, который в этом прогоне отверг вывод эталона
     sample_ok: str = ""                            # тест, который цель выдержала
     max_cpu: float = 0.0                           # максимум CPU цели и эталон на том же тесте
     ref_cpu_at_max: float = 0.0
@@ -95,10 +97,11 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
     lock = lock or threading.Lock()
     seen: set[bytes] = set()
     seen_lock = threading.Lock()
+    pending: dict[str, tuple[int, str, object]] = {}  # WA по checker'у: сохраним в конце, если checker не сбоил
     t0 = time.time()
 
     def one(seed: int, ks: list[str]):
-        g = run([PYTHON, str(gen), str(seed)], "", GEN_TIMEOUT)
+        g = run([PYTHON, str(gen), str(seed)], "", GEN_TIMEOUT, env=TOOL_ENV)
         if g.status != "OK" or not g.out.strip():
             return seed, None, f"{g.status}: {last_line(g.err) or 'пустой вывод'}", None
         digest = hashlib.sha1(g.out.encode()).digest()
@@ -166,10 +169,28 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
                             if k in broken:
                                 continue
                             broken.add(k)
+                            if j.check and v.verdict == "WA":
+                                pending[k] = (s, inp, v)
+                                continue
                             (workdir / f"hack-{j.n}-{k}.in").write_bytes(inp.encode())
                             saved = j.save(k, inp) if save else None
                         res.hacked[k] = {"verdict": v.verdict, "seed": s, "why": v.why[:200],
                                          "saved": str(saved) if saved else None}
+    # Ответ неединственный: WA ставит LLM-checker. Если он хоть раз отверг вывод эталона, он ошибается,
+    # и его WA может быть ложным (так было с 3-3 и 3-5). Такие тесты в found/ не кладём.
+    bad = res.verdicts.get("CHECKER_ERROR", 0)
+    for k, (s, inp, v) in pending.items():
+        info = {"verdict": v.verdict, "seed": s, "why": v.why[:200]}
+        if bad:
+            with lock:
+                broken.discard(k)
+            (workdir / f"hack-{j.n}-{k}.in.suspect").write_bytes(inp.encode())
+            res.suspect[k] = {**info, "checker_errors": bad}
+            continue
+        with lock:
+            (workdir / f"hack-{j.n}-{k}.in").write_bytes(inp.encode())
+            saved = j.save(k, inp) if save else None
+        res.hacked[k] = {**info, "saved": str(saved) if saved else None}
     res.seconds = round(time.time() - t0, 1)
     return res
 
@@ -188,6 +209,9 @@ def stress(j: Judge, broken: set, workdir: Path, *, tests: int, time_budget: flo
                 first_seed=first_seed)
     hacks = "  ".join(f"HACK {j.n}-{x} {d['verdict']}" for x, d in r.hacked.items())
     log(f"[{j.n}] стресс: {r.tests} тестов за {r.seconds}s ({r.stop})  {hacks or 'без взломов'}")
+    if r.suspect:
+        log(f"[{j.n}] checker отверг вывод эталона {r.verdicts.get('CHECKER_ERROR', 0)} раз, WA не сохраняю: "
+            f"{', '.join(f'{j.n}-{x}' for x in r.suspect)} (перегенерируй checker: --tasks {j.n} --respec)")
     return r
 
 
@@ -199,6 +223,8 @@ def _section(text: str, word: str) -> list[tuple[int, str]]:
     head = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]*\**[ \t]*|\*\*[ \t]*|){word}\b[^\d\n]{{0,25}}(\d+)?[^\n]*$",
                       re.M | re.I)
     marks = list(head.finditer(text))
+    if any(m.group(1) for m in marks):  # есть нумерованные: «**Генератор:**» внутри секции не заголовок (10-4)
+        marks = [m for m in marks if m.group(1)]
     out = []
     for i, m in enumerate(marks):
         body = text[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(text)]
@@ -264,8 +290,16 @@ def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tupl
     mem = prompts.MEMORY.format(items=format_memory(memory, j.tl)) if memory else ""
     prompt = prompts.ANALYST.format(**_ctx(j, k), memory=mem, n_hyp=cfg.n_hyp,
                                     reasoning=prompts.REASONING_COT if cfg.cot else prompts.REASONING_NONE)
-    text, usage = llm.ask([{"role": "user", "content": prompt}], max_tokens=ANALYST_TOKENS, tag=tag)
+    msgs = [{"role": "user", "content": prompt}]
+    text, usage = llm.ask(msgs, max_tokens=ANALYST_TOKENS, tag=tag)
     hyps = parse_hypotheses(text, with_code=False)[: cfg.n_hyp]
+    if not hyps and usage.get("finish") == "length":  # рассуждения съели лимит: дозапрос только гипотез
+        more = "Лимит ответа исчерпан. Без рассуждений выведи только гипотезы в требуемом формате (### Гипотеза, class, type, trigger)."
+        text2, u2 = llm.ask(msgs + [{"role": "assistant", "content": text}, {"role": "user", "content": more}],
+                            max_tokens=SALVAGE_TOKENS, tag=tag + " salvage")
+        usage = {**usage, "total_tokens": usage.get("total_tokens", 0) + u2.get("total_tokens", 0), "salvage": True}
+        text = text + "\n\n--- дозапрос ---\n" + text2
+        hyps = parse_hypotheses(text2, with_code=False)[: cfg.n_hyp]
     if not hyps:  # аналитик ничего не выдал: фолбэк на поиск контрпримера внутри генератора
         hyps = [Hypothesis(1, "logic", "WA", "маленькие входы, на которых ответы решений различаются")]
     return hyps, usage, text
@@ -284,7 +318,7 @@ def writer(j: Judge, k: str, hyps: list[Hypothesis], cfg: Config, tag: str) -> t
         code = next((c for info, c in fenced(body) if info in ("python", "py", "python3", "")), "")
         if code:
             codes.setdefault(n, code)
-    if not codes:  # без заголовков: блоки по порядку
+    if not set(codes) & {h.idx for h in hyps}:  # без заголовков или нумерация не совпала: блоки по порядку
         blocks = [c for info, c in fenced(text) if info.startswith("py") or info == ""]
         codes = {h.idx: c for h, c in zip(hyps, blocks)}
     for h in hyps:

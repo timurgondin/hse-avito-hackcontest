@@ -4,3 +4,4 @@ __pycache__/
 runs/memory/
 *.zip
 build/
+runs/**/hack-*.in*

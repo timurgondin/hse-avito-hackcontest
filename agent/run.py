@@ -67,6 +67,7 @@ class Agent:
         self.tokens: dict[str, int] = {}
         self.status: dict[tuple[str, str], str] = {}
         self.stats: dict[str, list[int]] = {}  # класс гипотезы -> [проверено, взломало цель]
+        self.checker_errors: dict[str, int] = {}  # задача -> сколько раз checker отверг вывод эталона
 
     def log(self, msg: str) -> None:
         with self.io:
@@ -122,6 +123,9 @@ class Agent:
                           workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
                           first_seed=st.get("seeds", 0) + 1, log=self.log)
         if r:
+            if r.verdicts.get("CHECKER_ERROR"):
+                self.checker_errors[n] = self.checker_errors.get(n, 0) + r.verdicts["CHECKER_ERROR"]
+                self.trust_wa[n] = False  # checker ошибается: дальше в этом запуске берём только RE/TLE
             save_mem(f"{n}-stress", {"seeds": st.get("seeds", 0) + r.tests + r.dups + r.gen_errors})
             self.event(kind="stress", task=n, result=r.__dict__)
             self.mark(n, before, None, {x: d["verdict"] for x, d in r.hacked.items()})
@@ -159,6 +163,9 @@ class Agent:
                                   "tokens": mem.get("tokens", 0) + rec["tokens"]})
             self.event(kind="round", **rec)
             for r in rec["results"]:
+                if r["verdicts"].get("CHECKER_ERROR"):
+                    self.checker_errors[n] = self.checker_errors.get(n, 0) + r["verdicts"]["CHECKER_ERROR"]
+                    self.trust_wa[n] = False
                 s = self.stats.setdefault(r["cls"], [0, 0])
                 s[0] += 1
                 s[1] += k in r["hacked"]
@@ -196,9 +203,13 @@ class Agent:
                 list(ex.map(lambda n: self.attack_task(n, rnd), list(self.judges)))
                 self.table(f"после раунда {rnd}")
         self.log(f"Классы гипотез [проверено, взломало цель]: {self.stats}")
+        for n, c in sorted(self.checker_errors.items()):
+            self.log(f"ВНИМАНИЕ [{n}]: checker {c} раз отверг вывод правильного решения, он ошибается. WA этой задачи "
+                     f"проверь вердиктом системы; стоит перегенерировать: --tasks {n} --respec")
         self.log(f"Время {round((time.time() - t0) / 60, 1)} мин. Лог: {self.rundir}/log.jsonl. "
                  f"Сдать: python -m agent.pack и загрузить submit.zip")
         self.event(kind="summary", tokens=self.tokens, stats=self.stats, quota_hit=self.stop.is_set(),
+                   checker_errors=self.checker_errors,
                    minutes=round((time.time() - t0) / 60, 1),
                    status={f"{n}-{k}": v for (n, k), v in self.status.items()})
         if self.stop.is_set():
