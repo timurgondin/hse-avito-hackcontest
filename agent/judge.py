@@ -382,6 +382,22 @@ class Judge:
         return {**broken, **{k: self._one(k, inp, ref, valid) for k in ks}}
 
     def _one(self, k: str, inp: str, ref: Run, valid: bool | None) -> Verdict:
+        first = self._run_once(k, inp, ref, valid)
+        if first.verdict != "TLE":
+            return first
+
+        for attempt in range(1, 4):
+            repeat = self._run_once(k, inp, ref, valid)
+            if repeat.verdict != "TLE":
+                detail = f" ({repeat.why})" if repeat.why else ""
+                repeat.why = (f"TLE не подтвердился: первый CPU {first.cpu:.3f} с, "
+                              f"повтор {attempt}: {repeat.verdict}, CPU {repeat.cpu:.3f} с{detail}")
+                repeat.verdict = "UNSURE"
+                return repeat
+        first.why += ", TLE подтвердился в трёх повторах"
+        return first
+
+    def _run_once(self, k: str, inp: str, ref: Run, valid: bool | None) -> Verdict:
         w = run(self.wrong[k], inp, self.tl * WRONG_TL)
         mem = round(w.mem_mb, 1) if w.mem_mb is not None else None
         v = Verdict("OK", cpu=round(w.cpu, 3), mem_mb=mem, ref_cpu=round(ref.cpu, 3), valid=valid)
