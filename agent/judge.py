@@ -105,14 +105,13 @@ _PYTHON_BOOTSTRAP = "\n".join((
     "runpy.run_path(_path, run_name='__main__')",
 ))
 
-WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; TLE, если CPU >= 0.9 от этого
+WRONG_TL = 1.5         # неправильное решение снимаем по стене через 1.5*TL; окончательная классификация ниже
 CORRECT_TL = 3.0       # эталону даём 3*TL на всякий случай, но тест годен, только если он уложился в TL
 TLE_REF_MAX = 0.5      # TLE засчитываем, только если эталон уложился в 0.5*TL: наша машина может быть быстрее
-# TLE, если CPU неправильного решения больше TL * TLE_MARGIN (и эталон быстрый). Раньше ждали 0.9 * 1.5 * TL:
-# машина команды быстрее сервера, и почти-TLE терялись (9-3: 2.03–2.21 с при TL 2 с). Посылка бесплатная:
-# если система не подтвердит, `verdicts fail` откроет пару заново. Пары, которые ломаются только по времени
-# и у нас не дотягивают до TL, можно атаковать смелее: JUDGE_TLE_MARGIN=0.6 python -m agent.run --pairs 2-5
-TLE_MARGIN = float(os.environ.get("JUDGE_TLE_MARGIN", "1.0"))
+# TLE, если CPU неправильного решения больше TL * TLE_MARGIN (и эталон быстрый). Три одинаковых запуска
+# подтверждают TLE в attack.py, поэтому слишком консервативный порог здесь скрывал реальные граничные случаи.
+# Небольшой запас 5% оставляет защиту от шума; для эксперимента его можно изменить через окружение.
+TLE_MARGIN = float(os.environ.get("JUDGE_TLE_MARGIN", "1.05"))
 VALIDATOR_TIMEOUT = 10.0
 OUT_LIMIT = 64 * 2**20  # больше 64 МиБ вывода: снимаем решение (OLE), чтобы не забить диск
 HACKS = {"WA", "RE", "TLE"}
@@ -158,7 +157,7 @@ def _mem_mb(ru_maxrss: int, hwm: float | None) -> float | None:
 
 @dataclass
 class Run:
-    status: str      # OK / RE / TLE (сняли по таймауту) / OLE (сняли за огромный вывод)
+    status: str      # OK / RE / TLE (сняли по таймауту) / OLE / ABORTED (внешнее прерывание)
     out: str
     err: str
     cpu: float       # user+sys, секунды
@@ -181,13 +180,19 @@ class Verdict:
         return self.verdict in HACKS
 
 
-def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None = None) -> Run:
+_ABORT_SIGNALS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT}
+
+
+def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None = None,
+        out_limit: int | None = None) -> Run:
     """Запускает процесс и меряет CPU и память именно этого ребёнка (через wait4)."""
+    limit = OUT_LIMIT if out_limit is None else max(1, min(out_limit, OUT_LIMIT))
     with tempfile.TemporaryFile() as fin, tempfile.TemporaryFile() as fout, tempfile.TemporaryFile() as ferr:
         fin.write(inp.encode())
         fin.seek(0)
         t0 = time.perf_counter()
-        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=env)  # файлы, а не PIPE: без дедлоков
+        # A new session prevents Ctrl-C aimed at the agent from becoming a fake RE of a child.
+        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=env, start_new_session=True)
         killed, delay, hwm = "", 0.0005, None
         while True:
             pid, status, ru = os.wait4(p.pid, os.WNOHANG)
@@ -200,20 +205,43 @@ def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None 
             if not killed:
                 if time.perf_counter() - t0 > timeout:
                     killed = "TLE"
-                elif os.fstat(fout.fileno()).st_size > OUT_LIMIT:
-                    killed = "OLE"
+                elif os.fstat(fout.fileno()).st_size > limit:
+                    killed = "OLE" if out_limit is None else "INPUT_LIMIT"
                 if killed:
-                    os.kill(p.pid, signal.SIGKILL)  # процесс ещё не reaped, так что pid не мог переиспользоваться
+                    # Kill the whole generator/solution process group, not only its direct parent.
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    except PermissionError:
+                        # В ограниченном окружении POSIX-сигнал всей группе может быть запрещён. Не оставляем
+                        # дочерний процесс писать дальше: прямой kill хуже для внуков, но безопаснее зависания.
+                        try:
+                            p.kill()
+                        except ProcessLookupError:
+                            pass
             time.sleep(delay)
             delay = min(delay * 2, 0.005)
         wall = time.perf_counter() - t0
         p.returncode = code = os.waitstatus_to_exitcode(status)
+        # Короткий процесс может успеть завершиться между двумя опросами, уже записав слишком большой вывод.
+        # Проверяем размер ещё раз, иначе генератор с невалидным мегабайтным входом ошибочно попадёт к validator-у.
+        if not killed and os.fstat(fout.fileno()).st_size > limit:
+            killed = "OLE" if out_limit is None else "INPUT_LIMIT"
         fout.seek(0)
         ferr.seek(0)
-        out = fout.read(OUT_LIMIT).decode(errors="replace")
+        out = fout.read(limit).decode(errors="replace")
         err = ferr.read()[-2000:].decode(errors="replace")
-    if code < 0 and code != -signal.SIGKILL:
-        st = "RE"  # умер от своего сигнала (SIGSEGV, SIGABRT...), даже если мы успели решить его снять
+    if code < 0:
+        sig = -code
+        if sig == signal.SIGKILL:
+            # SIGKILL without our timeout/OLE decision is normally an external abort or an OOM killer,
+            # neither of which is evidence of a contestant-program RE.
+            st = killed or "ABORTED"
+        elif sig in _ABORT_SIGNALS:
+            st = "ABORTED"
+        else:
+            st = "RE"  # SIGSEGV, SIGABRT, SIGFPE, ... are genuine program crashes
     else:
         st = killed or ("RE" if code else "OK")
     return Run(st, out, err, ru.ru_utime + ru.ru_stime, wall, _mem_mb(ru.ru_maxrss, hwm), code)
@@ -394,6 +422,10 @@ class Judge:
             else:
                 v.verdict, v.why = "TLE", f"сняли по времени, CPU {w.cpu:.2f} с при TL {self.tl} с"
             return v
+        if w.status == "ABORTED":
+            sig = f" ({signal.Signals(-w.code).name})" if w.code < 0 and -w.code in signal.valid_signals() else ""
+            v.verdict, v.why = "UNSURE", f"процесс был внешне прерван{sig}; это не считаю RE"
+            return v
         if w.status == "OLE":
             v.verdict, v.why = "UNSURE", f"вывод больше {OUT_LIMIT >> 20} МиБ, сняли (OLE)"
             return v
@@ -419,6 +451,9 @@ class Judge:
             v.verdict, v.why = "TLE", f"ответ верный, но CPU {w.cpu:.2f} с > {TLE_MARGIN:g} × TL {self.tl} с"
         elif w.cpu > self.tl * TLE_MARGIN:
             v.verdict, v.why = "UNSURE", f"CPU {w.cpu:.2f} с > TL, но эталон тоже небыстрый ({ref.cpu:.2f} с)"
+        elif w.cpu > self.tl:
+            v.verdict, v.why = "UNSURE", (f"CPU {w.cpu:.2f} с выше TL {self.tl} с, но ниже "
+                                               f"консервативного порога {TLE_MARGIN:g} × TL")
         return v
 
     def save(self, k: str, inp: str, force: bool = False) -> Path | None:
