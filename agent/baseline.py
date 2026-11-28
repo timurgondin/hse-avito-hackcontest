@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -21,8 +20,9 @@ from pathlib import Path
 
 from agent import llm
 from agent.judge import Judge, last_line
+from agent.parsing import BASELINE_FENCE as FENCE, extract_test
+from agent.problem import LANG, source, statement, task_dirs
 
-LANG = {".py": "python", ".cpp": "cpp", ".cc": "cpp", ".cxx": "cpp"}
 
 PROMPT = """Ты ищешь контртест (взлом) к неправильному решению олимпиадной задачи.
 
@@ -48,33 +48,15 @@ TAIL_PLAIN = "Выведи только тест: один блок ``` с вх�
 TAIL_COT = ("Сначала кратко (до 10 строк) объясни, в чём ошибка неправильного решения и какой вход её проявит. "
             "Затем выведи тест: один блок ``` с входными данными, без пояснений внутри блока.")
 
-FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
-
-
-def source(task: Path, name: str) -> Path:
-    for f in sorted(task.glob(f"{task.name}-{name}.*")):
-        if f.suffix in LANG:
-            return f
-    raise FileNotFoundError(f"{task}/{task.name}-{name}.*")
-
 
 def build_prompt(task: Path, k: str, cot: bool) -> str:
     c, w = source(task, "correct"), source(task, k)
     return PROMPT.format(
-        statement=(task / "statement.md").read_text(encoding="utf-8").strip(),
+        statement=statement(task),
         lang_c=LANG[c.suffix], correct=c.read_text(encoding="utf-8").strip(),
         lang_w=LANG[w.suffix], wrong=w.read_text(encoding="utf-8").strip(),
         tail=TAIL_COT if cot else TAIL_PLAIN,
     )
-
-
-def extract_test(text: str) -> str | None:
-    """Последний блок ``` в ответе = тест. Пустые строки по краям убираем, перевод строки в конце ставим."""
-    blocks = FENCE.findall(text)
-    if not blocks:
-        return None
-    t = blocks[-1].strip("\n")
-    return t + "\n" if t.strip() else None
 
 
 def attack(j: Judge, k: str, a) -> dict:
@@ -95,11 +77,6 @@ def attack(j: Judge, k: str, a) -> dict:
     return {**rec, "verdict": v.verdict, "hack": v.hack, "why": v.why, "valid": v.valid,
             "test_bytes": len(inp.encode()), "test_head": inp[:300], "saved": str(saved) if saved else None,
             "dt": round(time.time() - t0, 1)}
-
-
-def task_dirs(root: Path, only: list[str] | None) -> list[Path]:
-    ds = [d for d in root.iterdir() if (d / "statement.md").exists() and (not only or d.name in only)]
-    return sorted(ds, key=lambda d: (not d.name.isdigit(), int(d.name) if d.name.isdigit() else 0, d.name))
 
 
 def print_table(results: list[dict]) -> None:

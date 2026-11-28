@@ -17,82 +17,17 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict
 from pathlib import Path
 
 from agent import llm, prompts
-from agent.common import code_block, fenced, source, statement
+from agent.common import code_block, source, statement
 from agent.judge import PYTHON, TOOL_ENV, Judge, last_line, run
 
-ANALYST_TOKENS = 1400   # только короткие структурированные гипотезы, без длинного CoT
-CRITIC_TOKENS = 1200    # дополнительный, выключенный по умолчанию режим проверки
-WRITER_TOKENS = 1500    # один компактный генератор за вызов
-REPAIR_TOKENS = 1100    # только восстановление исполняемого генератора, без повторного анализа
-ONESHOT_TOKENS = 5000
-SALVAGE_TOKENS = 650    # дозапрос «только гипотезы», если ответ неполный
-# Writer просят генератор не дольше 2 с; 5 с — запас на нагрузку от параллельных задач. Сломанный генератор
-# много времени не съест: execute() останавливает гипотезу после первой же ошибки генератора.
-GEN_TIMEOUT = 5.0
-TLE_CONFIRM_RUNS = 3
-
-
-@dataclass
-class Hypothesis:
-    idx: int
-    cls: str         # edge / tle / overflow / precision / hash / logic / re / stress
-    type: str        # WA / RE / TLE
-    trigger: str
-    mechanism: str = ""
-    construction: str = ""
-    cost: str = ""
-    code: str = ""
-
-
-@dataclass
-class HypResult:
-    idx: int
-    cls: str
-    type: str
-    trigger: str
-    tests: int = 0
-    dups: int = 0
-    gen_errors: int = 0
-    gen_error: str = ""
-    verdicts: dict = field(default_factory=dict)   # вердикты основной цели
-    hacked: dict = field(default_factory=dict)     # k -> {"verdict", "seed", "why", "saved"}
-    suspect: dict = field(default_factory=dict)    # k -> WA по checker'у, который в этом прогоне отверг вывод эталона
-    sample_ok: str = ""                            # тест, который цель выдержала
-    max_cpu: float = 0.0                           # максимум CPU цели и эталон на том же тесте
-    ref_cpu_at_max: float = 0.0
-    max_input_bytes: int = 0
-    best_input_bytes: int = 0
-    best_seed: int = 0
-    tle_checks: int = 0
-    tle_confirmed: int = 0
-    analysis_error: str = ""
-    invalid_why: str = ""
-    bad_why: str = ""
-    needs_repair: bool = False
-    repair_reason: str = ""
-    seconds: float = 0.0
-    stop: str = ""
-
-
-@dataclass
-class Config:
-    cot: bool = True
-    experts: bool = True
-    oneshot: bool = False
-    n_hyp: int = 2
-    max_tests: int = 200
-    time_budget: float = 30.0
-    workers: int = 4
-    save: bool = True
-    force_save: bool = False
-    cross: bool = True
-    critic: bool = False
-    repair: bool = True
-    repair_limit: int = 1  # не больше одного дополнительного LLM-вызова на раунд
+from agent.config import (ANALYST_TOKENS, CRITIC_TOKENS, GEN_TIMEOUT, ONESHOT_TOKENS, REPAIR_TOKENS,
+                          SALVAGE_TOKENS, TLE_CONFIRM_RUNS, WRITER_TOKENS, Config)
+from agent.models import Hypothesis, HypResult
+from agent.parsing import _extract_generator_code, _strip_label, parse_hypotheses
 
 
 # ----------------------------------------------------------------- исполнитель
@@ -382,64 +317,6 @@ def stress(j: Judge, broken: set, workdir: Path, *, tests: int, time_budget: flo
 
 # ----------------------------------------------------------------- LLM-шаги
 
-def _section(text: str, word: str) -> list[tuple[int, str]]:
-    """Разбивает ответ по заголовкам «### <word> N», «**<word> N**», «<word> N:», «### <word> для гипотезы N».
-    [(N, тело)]."""
-    head = re.compile(rf"^[ \t]*(?:#{{1,6}}[ \t]*\**[ \t]*|\*\*[ \t]*|){word}\b[^\d\n]{{0,25}}(\d+)?[^\n]*$",
-                      re.M | re.I)
-    marks = list(head.finditer(text))
-    if any(m.group(1) for m in marks):  # есть нумерованные: «**Генератор:**» внутри секции не заголовок (10-4)
-        marks = [m for m in marks if m.group(1)]
-    out = []
-    for i, m in enumerate(marks):
-        body = text[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(text)]
-        out.append((int(m.group(1)) if m.group(1) else i + 1, body))
-    return out
-
-
-def _field(body: str, name: str, allowed: tuple | None = None) -> str:
-    # Не обрезаем описание на первом ` или *: в mechanism регулярно встречаются имена функций и умножение.
-    m = re.search(rf"^[ \t]*\**{re.escape(name)}\**[ \t]*:[ \t]*(.*)$", body, re.I | re.M)
-    val = m.group(1).strip().strip("*").strip() if m else ""
-    if val.startswith("`") and val.endswith("`"):
-        val = val[1:-1].strip()
-    if allowed:
-        low = val.lower()
-        val = next((a for a in allowed if a.lower() in low), "")
-    return val
-
-
-def _hypothesis(idx: int, body: str, code: str = "") -> Hypothesis:
-    return Hypothesis(
-        idx=idx,
-        cls=_field(body, "class", prompts.CLASSES) or "logic",
-        type=_field(body, "type", ("TLE", "WA", "RE")) or "WA",
-        trigger=_field(body, "trigger"),
-        mechanism=_field(body, "mechanism"),
-        construction=_field(body, "construction"),
-        cost=_field(body, "cost"),
-        code=code,
-    )
-
-
-def parse_hypotheses(text: str, with_code: bool, *, preserve_indices: bool = False) -> list[Hypothesis]:
-    hyps = []
-    # Модель иногда соблюдает формат, но пишет заголовок по-английски: не выбрасываем такой раунд.
-    sections = _section(text, "Гипотеза") or _section(text, "Hypothesis")
-    for section_idx, body in sections:
-        code = next((c for info, c in fenced(body) if info in ("python", "py", "python3", "")), "")
-        if with_code and not code:
-            continue
-        if not with_code and not re.search(r"(class|type|trigger)\**\s*:", body, re.I):
-            continue  # строка «Гипотеза ...» внутри рассуждений, а не заголовок
-        idx = section_idx if preserve_indices and section_idx > 0 else len(hyps) + 1
-        hyps.append(_hypothesis(idx, body, code))
-    if with_code and not hyps:  # формат не соблюдён: берём python-блоки, похожие на генераторы
-        for info, code in fenced(text):
-            if info.lower().startswith("py") and "sys.argv" in code:
-                hyps.append(Hypothesis(len(hyps) + 1, "logic", "WA", "", code=code))
-    return hyps
-
 
 def format_hypothesis(h: Hypothesis) -> str:
     """Один машиночитаемый блок: Writer и repair не должны терять доказательство аналитика."""
@@ -711,20 +588,6 @@ def critic(j: Judge, k: str, hyps: list[Hypothesis], cfg: Config, tag: str) -> t
     return accepted or hyps, usage, text
 
 
-def _extract_generator_code(text: str) -> str:
-    """Берёт Python как из fenced-блока, так и из намеренно простого ответа Writer-а без Markdown."""
-    blocks = [code for info, code in fenced(text) if info in ("python", "py", "python3", "")]
-    if blocks:
-        preferred = next((code for code in blocks if "sys.argv" in code or "print(" in code or ".write(" in code),
-                         blocks[0])
-        return _strip_label(preferred)
-    lines = text.splitlines()
-    start = next((i for i, line in enumerate(lines)
-                  if re.match(r"\s*(?:#!|from\s+[A-Za-z_]|import\s+[A-Za-z_]|def\s+[A-Za-z_]|[A-Za-z_]\w*\s*=)",
-                              line)), None)
-    return _strip_label("\n".join(lines[start:])) if start is not None else ""
-
-
 def writer(j: Judge, k: str, h: Hypothesis, cfg: Config, tag: str) -> tuple[str, dict, str]:
     advice = prompts.GENERATOR_ADVICE.get(h.cls, "") if cfg.experts else ""
     prompt = prompts.WRITER.format(**_generator_ctx(j), hypothesis=format_hypothesis(h), advice=advice)
@@ -753,15 +616,6 @@ def repair_generator(j: Judge, k: str, h: Hypothesis, feedback: str, tag: str) -
     text, usage = llm.ask([{"role": "user", "content": prompt}], max_tokens=REPAIR_TOKENS,
                           temperature=0, tag=tag)
     return _extract_generator_code(text), usage, text
-
-
-def _strip_label(code: str) -> str:
-    """Модель иногда пишет метку («generator 1») первой строкой кода вместо заголовка: убираем её."""
-    lines = code.split("\n")
-    first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
-    if first is not None and re.fullmatch(r"\s*(?:#+\s*)?(?:gen|generator|генератор)[\s\d.:№]*", lines[first], re.I):
-        return "\n".join(lines[first + 1:])
-    return code
 
 
 def oneshot(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tuple[list[Hypothesis], dict, str]:

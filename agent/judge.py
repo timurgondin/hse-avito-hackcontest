@@ -53,6 +53,7 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from agent.problem import input_limit, limits
 
 
 def _default_cxx() -> str:
@@ -245,34 +246,6 @@ def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None 
     else:
         st = killed or ("RE" if code else "OK")
     return Run(st, out, err, ru.ru_utime + ru.ru_stime, wall, _mem_mb(ru.ru_maxrss, hwm), code)
-
-
-def limits(task: Path) -> tuple[float, float]:
-    """(TL в секундах, ML в МиБ) из первой строки statement.md."""
-    head = (task / "statement.md").read_text(encoding="utf-8").split("\n", 1)[0]
-    tl = re.search(r"([\d.,]+)\s*секунд", head)
-    ml = re.search(r"(\d+)\s*(?:МиБ|МБ|MiB|MB)", head)
-    if not tl or not ml:
-        print(f"[judge] {task}: не разобрал лимиты в «{head}», беру 2 с / 256 МиБ", file=sys.stderr)
-    return (float(tl.group(1).replace(",", ".")) if tl else 2.0,
-            float(ml.group(1)) if ml else 256.0)
-
-
-# «Размер входа не превышает 1 Мб», «объём входных данных не более 512 килобайт» и т.п.
-# Единицы десятичные (1 Мб = 10^6 байт, даже если написано МиБ): так строже, тест точно влезет.
-_INPUT_LIMIT = re.compile(
-    r"(?:размер|объ[её]м)\s+(?:всего\s+)?(?:входа|ввода|входного\s+файла|входных\s+данных)[^.\n]{0,40}?"
-    r"(\d+(?:[.,]\d+)?)\s*(кило|мега|kilo|mega|к|м|k|m)?(?:и?б\b|байт|i?b\b|bytes?)", re.I)
-
-
-def input_limit(task: Path) -> int | None:
-    """Лимит размера входа в байтах из statement.md или None, если в условии его нет."""
-    m = _INPUT_LIMIT.search((task / "statement.md").read_text(encoding="utf-8"))
-    if not m:
-        return None
-    unit = (m.group(2) or "").lower()
-    mult = 10**3 if unit[:1] in ("к", "k") else 10**6 if unit[:1] in ("м", "m") else 1
-    return int(float(m.group(1).replace(",", ".")) * mult)
 
 
 # Apple clang (а на маке g++ это clang) не знает <bits/stdc++.h> и, в отличие от gcc, не подтягивает заголовки

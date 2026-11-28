@@ -13,76 +13,17 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import re
 import tempfile
 from pathlib import Path
 
 from agent import llm, prompts
-from agent.common import examples, source, statement
+from agent.parsing import parse_spec as parse
+from agent.problem import examples, source, statement
 from agent.judge import PYTHON, TOOL_ENV, command, last_line, run, same_tokens
 
 MAX_REPAIRS = 2
 MAX_TOKENS = 6000
 GEN_SEEDS = 30
-
-
-_FENCE = re.compile(r"```([^\n`]*)\n(.*?)```", re.S)
-_KEYS = (("validator", "validator"), ("валидатор", "validator"), ("checker", "checker"), ("чекер", "checker"),
-         ("generator", "gen"), ("генератор", "gen"), ("gen", "gen"))
-_LABEL_LINE = re.compile(r"^\s*(?:#+\s*)?(?:\*\*)?\s*`?(validator|gen|generator|checker)(?:\.py)?`?(?:\*\*)?\s*:?\s*$", re.I)
-
-
-def _key(s: str) -> str | None:
-    s = s.lower()
-    for word, key in _KEYS:
-        if re.search(rf"(?<![a-zа-я]){word}(?![a-zа-я])", s) or (word == "gen" and "gen.py" in s):
-            return key
-    return None
-
-
-def _blocks(text: str) -> list[tuple[str | None, str]]:
-    """Блоки кода с меткой. Метку ищем: в строке ```python <метка>, в заголовке перед блоком
-    («### validator.py», «**Генератор:**»), в первой строке кода (модель иногда ставит её туда)."""
-    found, prev = [], 0
-    spans = [(m.start(), m.end(), m.group(1), m.group(2)) for m in _FENCE.finditer(text)]
-    if text.count("```") % 2 == 1:  # последний блок не закрыт (ответ обрезан)
-        last = text.rfind("```")
-        tail = text[last + 3:]
-        info, _, code = tail.partition("\n")
-        spans.append((last, len(text), info, code))
-    for start, end, info, code in spans:
-        before = [ln for ln in text[prev:start].splitlines() if ln.strip()]
-        prev = end
-        label = _key(info.replace("python3", "").replace("python", "").replace("py ", " "))
-        if label is None and before:
-            label = _key(before[-1])
-        lines = code.split("\n")
-        first = next((i for i, ln in enumerate(lines) if ln.strip()), None)
-        if first is not None and _LABEL_LINE.match(lines[first]):
-            label = label or _key(lines[first])
-            code = "\n".join(lines[first + 1:])  # голая метка в первой строке кода сломала бы его
-        found.append((label, code))
-    return found
-
-
-def parse(text: str) -> tuple[bool | None, str | None, str | None, str | None]:
-    m = re.search(r"MULTIPLE_ANSWERS:\s*\**\s*`?(yes|no)", text, re.I)
-    multi = None if not m else m.group(1).lower() == "yes"
-    got: dict[str, str] = {}
-    plain = []
-    for label, code in _blocks(text):
-        if label and label not in got:
-            got[label] = code
-        elif not label:
-            plain.append(code)
-    validator, gen, checker = got.get("validator"), got.get("gen"), got.get("checker")
-    if validator is None and plain:          # меток нет совсем: порядок как в промпте
-        validator = plain.pop(0)
-    if gen is None and plain and "sys.argv" in plain[0]:
-        gen = plain.pop(0)
-    if checker is None and multi and plain:
-        checker = plain.pop(0)
-    return multi, validator, gen, checker
 
 
 def _load_check(code: str):

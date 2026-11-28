@@ -32,19 +32,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from agent import attack, llm, manifest, spec
+from agent.config import DEFAULT_TOTAL_BUDGET, ROUND_TOKEN_RESERVE, SPEC_TOKEN_RESERVE
 from agent.judge import Judge
+from agent.problem import task_dirs
 
 MEMORY_DIR = Path("runs") / "memory"
-# Резерв токенов перед LLM-шагом (вход + выход) с запасом: параллельные задачи не должны вместе перескочить
-# часовую квоту, пока ни одна ещё не отчиталась о расходе.
-ROUND_TOKEN_RESERVE = 18_000
-SPEC_TOKEN_RESERVE = 25_000
-DEFAULT_TOTAL_BUDGET = 80_000
-
-
-def task_dirs(root: Path, only: list[str] | None) -> list[Path]:
-    ds = [d for d in root.iterdir() if (d / "statement.md").exists() and (not only or d.name in only)]
-    return sorted(ds, key=lambda d: (not d.name.isdigit(), int(d.name) if d.name.isdigit() else 0, d.name))
 
 
 def load_mem(name: str) -> dict:
