@@ -194,6 +194,21 @@ def limits(task: Path) -> tuple[float, float]:
             float(ml.group(1)) if ml else 256.0)
 
 
+# «Размер входа не превышает 1 Мб» и т.п. Единицы десятичные (1 Мб = 10^6 байт): так строже.
+_INPUT_LIMIT = re.compile(
+    r"(?:размер|объ[её]м)\s+(?:всего\s+)?(?:входа|ввода|входного\s+файла|входных\s+данных)[^.\n]{0,40}?"
+    r"(\d+(?:[.,]\d+)?)\s*(к|м|k|m)?(?:и?б\b|байт|i?b\b|bytes?)", re.I)
+
+
+def input_limit(task: Path) -> int | None:
+    """Лимит размера входа в байтах из statement.md или None, если в условии его нет."""
+    m = _INPUT_LIMIT.search((task / "statement.md").read_text(encoding="utf-8"))
+    if not m:
+        return None
+    mult = {"к": 10**3, "k": 10**3, "м": 10**6, "m": 10**6}.get((m.group(2) or "").lower(), 1)
+    return int(float(m.group(1).replace(",", ".")) * mult)
+
+
 # Apple clang (а на маке g++ это clang) не знает <bits/stdc++.h> и, в отличие от gcc, не подтягивает заголовки
 # транзитивно (INT_MAX без <climits> и т.п.). Если компиляция упала, повторяем с заглушкой bits/stdc++.h,
 # подключённой принудительно (-include): это ближе к поведению gcc в тест-системе.
@@ -253,6 +268,7 @@ class Judge:
         self.task = Path(task)
         self.n = self.task.name
         self.tl, self.ml = limits(self.task)
+        self.max_input = input_limit(self.task)
         srcs = {}
         for f in sorted(self.task.glob(f"{self.n}-*.*")):
             m = re.fullmatch(rf"{re.escape(self.n)}-(correct|\d+)\.(py|cpp|cc|cxx)", f.name)
@@ -282,6 +298,10 @@ class Judge:
         return mod.check
 
     def validate(self, inp: str) -> tuple[bool | None, str]:
+        # Лимит размера проверяем сами: модель в validator.py его пропускает («это не формат»).
+        size = len(inp.encode("utf-8"))
+        if self.max_input is not None and size > self.max_input:
+            return False, f"размер входа {size} байт больше лимита {self.max_input} байт из условия"
         if not self.validator:
             return None, ""
         r = run([PYTHON, str(self.validator.resolve())], inp, VALIDATOR_TIMEOUT)
