@@ -67,6 +67,12 @@ def test_help(cli_repo):
     compare("help", s.helps(cli_repo))
 
 
+def test_agent_entrypoint(cli_repo):
+    direct = s.cli(cli_repo, "agent.run", "--help")
+    short = s.cli(cli_repo, "agent", "--help")
+    assert (short.returncode, short.stdout, short.stderr) == (direct.returncode, direct.stdout, direct.stderr)
+
+
 def test_baseline_dry(cli_repo):
     p = s.cli(cli_repo, "agent.baseline", "--dry", "--tasks", "4")
     assert p.returncode == 0, p.stderr

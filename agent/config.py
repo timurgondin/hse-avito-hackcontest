@@ -142,7 +142,8 @@ def default_python() -> str:
 
 def llm_settings() -> tuple[str, Path]:
     """Читается при загрузке клиента после dotenv."""
-    return os.environ.get("LLM_BASE_URL", LLM_DEFAULT_URL), Path(os.environ.get("LLM_LOG", RUNS_DIR / "llm_calls.jsonl"))
+    return (os.environ.get("LLM_BASE_URL", LLM_DEFAULT_URL),
+            Path(os.environ.get("LLM_LOG", RUNS_DIR / "llm_calls.jsonl")))
 
 
 def team_api_key() -> str | None:

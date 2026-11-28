@@ -23,6 +23,8 @@ def write_prompts(directory, prompts):
 
 
 def main():
+    if (s.GOLDEN / "smoke.json").exists():
+        raise SystemExit("Эталон уже зафиксирован. Запускайте pytest для сравнения.")
     with TemporaryDirectory(prefix="contest-golden-") as tmp:
         root = Path(tmp)
         build = root / "build"

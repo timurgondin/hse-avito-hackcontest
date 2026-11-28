@@ -1,0 +1,3 @@
+# Промпты и их снимки сравниваются побайтно.
+agent/prompts/**/*.md -text
+tests/golden/**/*.md -text

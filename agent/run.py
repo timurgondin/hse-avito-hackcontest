@@ -220,10 +220,10 @@ class Agent:
                      f"проверь вердиктом системы; стоит перегенерировать: --tasks {n} --respec")
         self.log(f"Время {round((time.time() - t0) / 60, 1)} мин. Лог: {self.rundir}/{config.RUN_LOG}. "
                  f"Сдать: python -m agent.pack и загрузить submit.zip")
-        self.log.event(kind="summary", tokens=self.tokens, total_tokens=self.token_budget.total_tokens, stats=self.stats,
-                   quota_hit=self.stop.is_set(), checker_errors=self.checker_errors,
-                   minutes=round((time.time() - t0) / 60, 1),
-                   status={f"{n}-{k}": v for (n, k), v in self.status.items()})
+        self.log.event(kind="summary", tokens=self.tokens, total_tokens=self.token_budget.total_tokens,
+                       stats=self.stats, quota_hit=self.stop.is_set(), checker_errors=self.checker_errors,
+                       minutes=round((time.time() - t0) / 60, 1),
+                       status={f"{n}-{k}": v for (n, k), v in self.status.items()})
         if self.stop.is_set():
             self.log("Квота кончилась. Всё найденное сохранено. "
                      "Запусти ту же команду позже: продолжит с того же места.")
@@ -241,8 +241,10 @@ def main(argv=None, *, prog=None) -> int:
                     help="повторно атаковать и accepted-тесты; rejected/unknown всегда считаются нерешёнными")
     ap.add_argument("--fresh-memory", action="store_true",
                     help="начать LLM-рассуждение по выбранным парам заново, не удаляя старые логи")
-    ap.add_argument("--rounds", type=int, default=config.DEFAULT_ROUNDS, help="раундов на пару (суммарно по всем запускам)")
-    ap.add_argument("--hyp", type=int, default=config.DEFAULT_HYPOTHESES, help="гипотез за раунд (для экономного прогона: 1)")
+    ap.add_argument("--rounds", type=int, default=config.DEFAULT_ROUNDS,
+                    help="раундов на пару (суммарно по всем запускам)")
+    ap.add_argument("--hyp", type=int, default=config.DEFAULT_HYPOTHESES,
+                    help="гипотез за раунд (для экономного прогона: 1)")
     ap.add_argument("--tests", type=int, default=config.DEFAULT_TESTS, help="seed на гипотезу")
     ap.add_argument("--time", type=float, default=config.DEFAULT_TEST_TIME, help="секунд на гипотезу")
     ap.add_argument("--stress-tests", type=int, default=config.DEFAULT_STRESS_TESTS)
@@ -290,7 +292,8 @@ def main(argv=None, *, prog=None) -> int:
         a.pairs = set()
     if a.workers <= 0:  # ядра делим между одновременно идущими задачами
         n_tasks = len(task_dirs(a.problems, a.tasks)) or 1
-        a.workers = max(config.MIN_TEST_WORKERS, (os.cpu_count() or config.FALLBACK_CPU_COUNT) // min(a.parallel, n_tasks))
+        cores = os.cpu_count() or config.FALLBACK_CPU_COUNT
+        a.workers = max(config.MIN_TEST_WORKERS, cores // min(a.parallel, n_tasks))
     try:
         manifest.load(a.problems)
     except ValueError as e:  # битый problems/submission.json: падаем до того, как потратить токены

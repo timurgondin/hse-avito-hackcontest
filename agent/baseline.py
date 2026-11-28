@@ -21,11 +21,11 @@ from agent import config
 from agent.judge import Judge, last_line
 from agent.logger import console, write_jsonl
 from agent.parsing import BASELINE_FENCE as FENCE, extract_test
-from agent.problem import task_dirs
+from agent.problem import LANG, source, task_dirs
 from agent.strategies.baseline import PROMPT, TAIL_COT, TAIL_PLAIN, attack, build_prompt
 
-__all__ = ["FENCE", "PROMPT", "TAIL_COT", "TAIL_PLAIN", "attack", "build_prompt", "extract_test", "main",
-           "print_table", "task_dirs"]
+__all__ = ["FENCE", "LANG", "PROMPT", "TAIL_COT", "TAIL_PLAIN", "attack", "build_prompt", "extract_test",
+           "main", "print_table", "source", "task_dirs"]
 
 
 def print_table(results: list[dict]) -> None:
