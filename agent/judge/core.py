@@ -117,6 +117,16 @@ class Judge:
 
     def _one(self, k: str, inp: str, ref: Run, valid: bool | None) -> Verdict:
         first = self._run_once(k, inp, ref, valid)
+        if first.verdict == "RE" and "EOFError" in first.why:
+            # Python-решение упало, дочитывая строку, которой во входе нет (например, N = 0 без пустой второй строки).
+            # Тест-система так не падает: на финале «0\n» против 1-2..1-5 получил «Неудачный взлом». Засчитываем RE,
+            # только если решение падает и тогда, когда в конце входа есть пустая строка.
+            padded = self._run_once(k, inp + "\n", ref, valid)
+            if padded.verdict != "RE":
+                padded.verdict = "UNSURE"
+                padded.why = ("RE только из-за отсутствия пустой строки в конце входа (EOFError); "
+                              "с пустой строкой решение не падает")
+                return padded
         if first.verdict != "TLE":
             return first
 

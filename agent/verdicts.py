@@ -4,6 +4,7 @@
     python -m agent.verdicts fail 3-3 3-5          # «Неудачный взлом»   → rejected, found/N-K.in → N-K.in.fail
     python -m agent.verdicts invalid 4-2 7-4       # «Некорректный тест» → rejected, found/N-K.in → N-K.in.invalid
     python -m agent.verdicts                       # сводка
+    python -m agent.verdicts --problems problems2 fail 1-2   # задачи финала: свой submission.json и found/
 
 Отвергнутый тест не попадёт в zip, а агент при следующем запуске атакует пару заново с чистой памятью.
 runs/verdicts.jsonl — точность нашего судьи относительно системы, данные для экспериментов.
@@ -58,15 +59,21 @@ def summary(problems: Path = PROBLEMS_DIR) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
+    problems = PROBLEMS_DIR
+    if argv[:1] == ["--problems"]:
+        if len(argv) < 2:
+            console(__doc__)
+            return 1
+        problems, argv = Path(argv[1]), argv[2:]
     try:
         if not argv:
-            summary()
+            summary(problems)
             return 0
         kind, pairs = argv[0], argv[1:]
         if kind not in KINDS or not pairs or any(len(p.split("-")) != 2 for p in pairs):
             console(__doc__)
             return 1
-        record(kind, pairs)
+        record(kind, pairs, problems)
     except ValueError as e:  # битый problems/submission.json
         sys.exit(str(e))
     return 0

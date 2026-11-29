@@ -341,3 +341,37 @@ def test_validator_timeout_means_unverified(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "VALIDATOR_TIMEOUT", 0.5)
     ok, why = core.validate_input("1\n", None, slow)
     assert ok is None and "не проверен" in why
+
+
+def test_eof_only_runtime_error_is_not_a_hack(tmp_path):
+    """RE от EOFError, который исчезает, если в конце входа есть пустая строка, — не взлом (финал, задача 1)."""
+    import shutil
+
+    from agent.judge import Judge
+
+    src = s.ROOT / "problems2" / "1"
+    task = tmp_path / "1"
+    task.mkdir()
+    for name in ("statement.md", "1-correct.py", "1-2.py"):
+        shutil.copy(src / name, task / name)
+    (task / "1-1.py").write_text("n = int(input())\nprint(1 // n)\n")  # падает при N = 0 по-настоящему
+    j = Judge(task)
+    verdicts = j.judge("0\n")
+    assert verdicts["2"].verdict == "UNSURE" and "пустой строки" in verdicts["2"].why
+    assert verdicts["1"].verdict == "RE"
+    assert j.judge("5\n1 5 2 4 3\n")["2"].verdict == "OK"
+
+
+def test_verdicts_cli_respects_problems_dir(cli_repo, monkeypatch):
+    """Вердикты финала пишутся в его папку, а не в problems/ онлайн-этапа."""
+    import shutil
+
+    from agent import verdicts
+
+    monkeypatch.chdir(cli_repo)
+    shutil.copytree(cli_repo / "problems" / "4", cli_repo / "final" / "4")
+    online = (cli_repo / "problems" / "submission.json").read_bytes()
+    assert verdicts.main(["--problems", "final", "fail", "4-2"]) == 0
+    assert (cli_repo / "problems" / "submission.json").read_bytes() == online
+    assert (cli_repo / "final" / "4" / "found" / "4-2.in.fail").exists()
+    assert json.loads((cli_repo / "final" / "submission.json").read_text())["tests"]["4-2.in"] == "rejected"

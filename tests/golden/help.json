@@ -22,6 +22,6 @@
   "verdicts": {
     "returncode": 1,
     "stderr": "",
-    "stdout": "Вердикты тест-системы → problems/submission.json, found/ и лог runs/verdicts.jsonl.\n\n    python -m agent.verdicts ok 1-1 2-2 3-4        # «Удачный взлом»     → accepted\n    python -m agent.verdicts fail 3-3 3-5          # «Неудачный взлом»   → rejected, found/N-K.in → N-K.in.fail\n    python -m agent.verdicts invalid 4-2 7-4       # «Некорректный тест» → rejected, found/N-K.in → N-K.in.invalid\n    python -m agent.verdicts                       # сводка\n\nОтвергнутый тест не попадёт в zip, а агент при следующем запуске атакует пару заново с чистой памятью.\nruns/verdicts.jsonl — точность нашего судьи относительно системы, данные для экспериментов.\n\n"
+    "stdout": "Вердикты тест-системы → problems/submission.json, found/ и лог runs/verdicts.jsonl.\n\n    python -m agent.verdicts ok 1-1 2-2 3-4        # «Удачный взлом»     → accepted\n    python -m agent.verdicts fail 3-3 3-5          # «Неудачный взлом»   → rejected, found/N-K.in → N-K.in.fail\n    python -m agent.verdicts invalid 4-2 7-4       # «Некорректный тест» → rejected, found/N-K.in → N-K.in.invalid\n    python -m agent.verdicts                       # сводка\n    python -m agent.verdicts --problems problems2 fail 1-2   # задачи финала: свой submission.json и found/\n\nОтвергнутый тест не попадёт в zip, а агент при следующем запуске атакует пару заново с чистой памятью.\nruns/verdicts.jsonl — точность нашего судьи относительно системы, данные для экспериментов.\n\n"
   }
 }
