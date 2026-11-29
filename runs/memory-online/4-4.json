@@ -1,0 +1,34 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "n ≥ 2 и предметы можно взять оба, но первый предмет не может быть взят один (например, m < m₁, но m ≥ m₁ + m₂)",
+   "mechanism": "в неправильном коде инициализация `dp[i][objects[i][0]] = max(...)` происходит *после* обработки всех j, включая j=0, но `dp[i][0]` изначально 0, и при j=0 обновление `dp[i][0 + w[i]] = max(dp[i][0] + c[i], ...)` уже делает `dp[i][w[i]] = c[i]`, а затем `try-except` пытается перезаписать `dp[i][w[i]]` через `objects[i][0]`, но только если `dp[i][w[i]]` ещё не обновлён — однако `try` не нужен и ломает логику: если `objects[i][0] > m`, то `dp[i][objects[i][0]]` не существует, и код аварийно завершается с `print(100); exit()`, что даёт WA на любом входе, где `m_i > m` хотя бы для одного i.",
+   "construction": "n=2, m=10, m₁=15, m₂=5, c₁=100, c₂=10 — предмет 1 тяжелее рюкзака, но предмет 2 можно взять; правильный ответ 10, а код выдаст 100 из `print(100)`",
+   "cost": "",
+   "tests": 1,
+   "dups": 2,
+   "verdicts": {
+    "WA": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "",
+   "max_cpu": 0.026,
+   "ref_cpu_at_max": 0.027,
+   "max_input_bytes": 17,
+   "best_input_bytes": 17,
+   "best_seed": 1,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": ""
+  }
+ ],
+ "tokens": 4394
+}

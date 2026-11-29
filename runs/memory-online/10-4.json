@@ -1,0 +1,23 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "точка лежит на границе, но не совпадает с вершиной и не попадает в проверку",
+   "tests": 40,
+   "dups": 0,
+   "verdicts": {
+    "OK": 40
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "sample_ok": "3 0 -725\n5 -735\n5 -715\n-10 -725\n",
+   "max_cpu": 0.017,
+   "ref_cpu_at_max": 0.015,
+   "invalid_why": "",
+   "bad_why": ""
+  }
+ ],
+ "tokens": 9501
+}

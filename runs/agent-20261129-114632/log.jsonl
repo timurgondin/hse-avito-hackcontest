@@ -1,0 +1,4 @@
+{"ts": 1795941992.9, "kind": "config", "problems": "problems2", "tasks": null, "pairs": [], "retry_found": false, "fresh_memory": false, "rounds": 3, "hyp": 2, "tests": 200, "time": 30.0, "stress_tests": 3000, "stress_time": 60.0, "budget": 60000, "total_budget": 80000, "round_reserve": 18000, "spec_reserve": 25000, "parallel": 3, "workers": 2, "no_stress": false, "no_cot": false, "no_experts": false, "critic": false, "no_critic": false, "no_repair": false, "repair_limit": 1, "oneshot": false, "respec": false, "no_cross": false, "no_save": false}
+{"ts": 1795942044.4, "kind": "spec", "task": "1", "multi": false, "validator": true, "gen": false, "checker": false, "problems": ["генератор на seed 28: RE, ValueError: empty range in randint(2, 1)"], "tokens": 11932, "cached": false}
+{"ts": 1795942044.4, "kind": "global_budget", "task": "4", "phase": "spec"}
+{"ts": 1795942044.4, "kind": "global_budget", "task": "5", "phase": "spec"}

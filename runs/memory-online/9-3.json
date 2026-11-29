@@ -1,0 +1,87 @@
+{
+ "rounds": 3,
+ "memory": [
+  {
+   "cls": "hash",
+   "type": "WA",
+   "trigger": "вход содержит число, не являющееся Фибоначчи, но имеющее тот же остаток по mod 100000, что и какое-то число Фибоначчи",
+   "tests": 1,
+   "dups": 6,
+   "verdicts": {
+    "OK": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "sample_ok": "2\n100000000001\n1\n",
+   "max_cpu": 1.56,
+   "ref_cpu_at_max": 0.047,
+   "invalid_why": "",
+   "bad_why": ""
+  },
+  {
+   "cls": "tle",
+   "type": "TLE",
+   "trigger": "вход содержит много различных чисел с одинаковым остатком по mod 100000",
+   "tests": 3,
+   "dups": 0,
+   "verdicts": {
+    "UNSURE": 3
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "sample_ok": "",
+   "max_cpu": 2.205,
+   "ref_cpu_at_max": 0.498,
+   "invalid_why": "",
+   "bad_why": ""
+  },
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "вход содержит число с 5000 цифрами, которое меньше",
+   "tests": 0,
+   "dups": 0,
+   "verdicts": {},
+   "gen_errors": 3,
+   "gen_error": "RE: ValueError: Exceeds the limit (4300 digits) for integer string conversion; use sys.set_int_max_str_digits() to increase the limit",
+   "sample_ok": "",
+   "max_cpu": 0.0,
+   "ref_cpu_at_max": 0.0,
+   "invalid_why": "",
+   "bad_why": ""
+  },
+  {
+   "cls": "hash",
+   "type": "WA",
+   "trigger": "вход содержит число, не являющееся Фибоначчи, но с остатком по mod 10",
+   "tests": 0,
+   "dups": 0,
+   "verdicts": {},
+   "gen_errors": 3,
+   "gen_error": "OK: пустой вывод",
+   "sample_ok": "",
+   "max_cpu": 0.0,
+   "ref_cpu_at_max": 0.0,
+   "invalid_why": "",
+   "bad_why": ""
+  },
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "маленькие входы, на которых ответы решений различаются",
+   "tests": 1,
+   "dups": 18,
+   "verdicts": {
+    "UNSURE": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "sample_ok": "",
+   "max_cpu": 2.034,
+   "ref_cpu_at_max": 0.056,
+   "invalid_why": "",
+   "bad_why": ""
+  }
+ ],
+ "tokens": 19097
+}

@@ -1,6 +1,17 @@
 {
   "version": 1,
   "tests": {
-    "2-2.in": "candidate"
+    "1-1.in": "candidate",
+    "1-2.in": "candidate",
+    "1-3.in": "candidate",
+    "1-4.in": "candidate",
+    "1-5.in": "candidate",
+    "2-1.in": "candidate",
+    "2-2.in": "candidate",
+    "2-3.in": "candidate",
+    "3-4.in": "candidate",
+    "3-5.in": "candidate",
+    "4-4.in": "candidate",
+    "5-5.in": "candidate"
   }
 }

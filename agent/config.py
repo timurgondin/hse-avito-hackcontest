@@ -90,7 +90,7 @@ MEMORY_LOW_TEST_COUNT = 2
 DEFAULT_TL = 2.0
 DEFAULT_ML = 256.0
 CXX_COMPAT = ["-Wno-c++11-narrowing"]
-CXXFLAGS = ["-O2", "-std=c++17"]
+CXXFLAGS = ["-O2", "-std=c++20"]
 WRONG_TL = 1.5          # запас по времени стены для неверного решения
 CORRECT_TL = 3.0        # запас для эталона, который всё равно обязан уложиться в TL
 TLE_REF_MAX = 0.5       # для TLE нужен быстрый эталон
@@ -119,9 +119,16 @@ class Config:
 
 
 def default_cxx() -> str:
-    """CXX из окружения; на маке ищем настоящий gcc из Homebrew (g++-15 и т.п.), потому что g++ там это clang."""
+    """CXX из окружения, иначе GCC 13, если он есть.
+
+    Под GCC 15+ libstdc++ не собирает код, который зовёт std::__bit_width от знакового типа (так делает 5-5),
+    а тест-система, судя по всему, на более старом GCC. На маке g++ это clang, поэтому там ищем любой
+    версионный gcc из Homebrew."""
     if os.environ.get("CXX"):
         return os.environ["CXX"]
+    for v in (13, 12, 14, 11):
+        if shutil.which(f"g++-{v}"):
+            return f"g++-{v}"
     if sys.platform == "darwin":
         for v in range(20, 9, -1):
             if shutil.which(f"g++-{v}"):

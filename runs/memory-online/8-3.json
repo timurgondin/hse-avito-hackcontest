@@ -1,0 +1,32 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "overflow",
+   "type": "WA",
+   "trigger": "m = 10^5, s и t такие, что все рёбра принадлежат какому-то кратчайшему пути, но в графе есть кратные рёбра",
+   "mechanism": "В неправильном решении массивы `edgeA` и `edgeB` объявлены как `int edgeA[100002]; int edgeB[100002];`, но индексация `i` до `m ≤ 10^5` допустима; однако ключевая ошибка — в `edgeB` объявлен размер `100002`, а не `100002` для `edgeA`, но это не ошибка. Реальная ошибка: `int distS[100002]; distT[100002];` — размер 100002, а `n` может быть до 10^5, и вершины нумеруются от 1 до n, так что `distS[n]` — допустимо. Однако **самая критичная ошибка**: `int shortestPath = distS[t];` — `distS[t]` может быть до 10^5, но `distS[u] + 1 + distT[v]` может превысить `INT_MAX`? Нет, 10^5 + 1 + 10^5 ≈ 2e5 << 2e9. Не overflow.",
+   "construction": "",
+   "cost": "",
+   "tests": 0,
+   "dups": 0,
+   "verdicts": {},
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "не заполнены trigger/mechanism/construction",
+   "sample_ok": "",
+   "max_cpu": 0.0,
+   "ref_cpu_at_max": 0.0,
+   "max_input_bytes": 0,
+   "best_input_bytes": 0,
+   "best_seed": 0,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": ""
+  }
+ ],
+ "tokens": 8223
+}

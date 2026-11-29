@@ -1,0 +1,34 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "tle",
+   "type": "TLE",
+   "trigger": "предельные значения $N = 10^5$, $M = 10^5$",
+   "mechanism": "в `Graph::bfs` для каждой вершины `now` сканируются **все** рёбра графа (`for (Edge& e : g_)`), а не только инцидентные `now`, что приводит к $O(N \\cdot M)$ времени BFS вместо $O(N + M)$",
+   "construction": "граф — цепочка из $N = 10^5$ вершин, $M = N - 1$ рёбер, $S = 1$, $T = N$; BFS из вершины 1 будет проверять все $2M = 2 \\cdot 10^5$ рёбер для каждой из $N = 10^5$ посещённых вершин → $2 \\cdot 10^{10}$ итераций",
+   "cost": "$O(N \\cdot M) = 10^{10}$ операций против $O(N + M) = 2 \\cdot 10^5$ у эталона; при $2$ секундах и ~$10^8$ операций/сек — провал",
+   "tests": 1,
+   "dups": 2,
+   "verdicts": {
+    "TLE": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "",
+   "max_cpu": 2.977,
+   "ref_cpu_at_max": 0.205,
+   "max_input_bytes": 1177803,
+   "best_input_bytes": 1177803,
+   "best_seed": 1,
+   "tle_checks": 3,
+   "tle_confirmed": 1,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": ""
+  }
+ ],
+ "tokens": 5048
+}
