@@ -41,3 +41,4 @@ class HypResult:
     repair_reason: str = ""
     seconds: float = 0.0
     stop: str = ""
+    via: str = ""                                  # writer / oneshot / repair / around: каким шагом получен генератор

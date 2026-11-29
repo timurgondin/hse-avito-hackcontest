@@ -25,8 +25,10 @@ from agent.services import manifest
 from agent.services.found import recheck_found
 from agent.services.memory import load_mem, save_mem
 from agent.services.planner import TokenBudget
+from agent.strategies.mutate import mutate
 from agent.strategies.stress import stress
 from agent.strategies.targeted import round_
+from agent.submit import Submitter
 
 
 class Agent:
@@ -35,7 +37,8 @@ class Agent:
         self.cfg = Config(cot=not a.no_cot, experts=not a.no_experts, oneshot=a.oneshot, n_hyp=a.hyp,
                           max_tests=a.tests, time_budget=a.time, workers=a.workers,
                           save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
-                          critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit)
+                          critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit,
+                          mutate=not a.no_mutate)
         self.submission = manifest.CandidateManifest(a.problems)
         self.rundir = config.RUNS_DIR / f"agent-{time.strftime('%Y%m%d-%H%M%S')}"
         self.rundir.mkdir(parents=True)
@@ -52,6 +55,9 @@ class Agent:
         self.status: dict[tuple[str, str], str] = {}
         self.stats: dict[str, list[int]] = {}  # класс гипотезы -> [проверено, взломало цель]
         self.checker_errors: dict[str, int] = {}  # задача -> сколько раз checker отверг вывод эталона
+        self.submitter = (Submitter(config.submit_command(), a.problems, self.rundir, self.log, tasks=a.tasks)
+                          if a.submit else None)
+        self.memory_dir = config.memory_dir(a.problems)
 
 
     def wanted(self, n: str, k: str) -> bool:
@@ -108,20 +114,28 @@ class Agent:
             if not self.wanted(n, k):
                 continue
             self.status[(n, k)] = "CE"
-        if a.no_stress:
-            return
-        st = load_mem(f"{n}-stress")
-        before = set(broken)
-        r = stress(j, broken, self.rundir / f"{n}-stress", tests=a.stress_tests, time_budget=a.stress_time,
-                          workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
-                          force_save=self.overwrite_found[n], targets=targets, first_seed=st.get("seeds", 0) + 1,
-                          log=self.log)
+        if not a.no_stress:
+            self.free_phase(n, "stress", lambda first: stress(
+                j, broken, self.rundir / f"{n}-stress", tests=a.stress_tests, time_budget=a.stress_time,
+                workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
+                force_save=self.overwrite_found[n], targets=targets, first_seed=first, log=self.log))
+        if not a.no_mutate:
+            self.free_phase(n, "mutate", lambda first: mutate(
+                j, broken, self.rundir / f"{n}-mutate", tests=config.MUTATE_TESTS, time_budget=a.mutate_time,
+                workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
+                force_save=self.overwrite_found[n], targets=targets, first_seed=first, log=self.log))
+
+    def free_phase(self, n: str, kind: str, search) -> None:
+        """Учёт бесплатной фазы (стресс, мутации): seed между запусками, checker, лог, манифест, статусы."""
+        st = load_mem(f"{n}-{kind}", self.memory_dir)
+        before = set(self.broken[n])
+        r = search(st.get("seeds", 0) + 1)
         if r:
             if r.verdicts.get("CHECKER_ERROR"):
                 self.checker_errors[n] = self.checker_errors.get(n, 0) + r.verdicts["CHECKER_ERROR"]
                 self.trust_wa[n] = False  # checker ошибается: дальше в этом запуске берём только RE/TLE
-            save_mem(f"{n}-stress", {"seeds": st.get("seeds", 0) + r.tests + r.dups + r.gen_errors})
-            self.log.event(kind="stress", task=n, result=r.__dict__)
+            save_mem(f"{n}-{kind}", {"seeds": st.get("seeds", 0) + r.tests + r.dups + r.gen_errors}, self.memory_dir)
+            self.log.event(kind=kind, task=n, result=r.__dict__)
             self.submission.record_hacks(n, r.hacked)
             self.mark(n, before, None, {x: d["verdict"] for x, d in r.hacked.items()})
 
@@ -142,7 +156,7 @@ class Agent:
                 self.fresh_memory.remove(pair)
                 mem = {}
             else:
-                mem = load_mem(f"{n}-{k}")
+                mem = load_mem(f"{n}-{k}", self.memory_dir)
             done = mem.get("rounds", 0)
             if done >= a.rounds:
                 self.status.setdefault((n, k), f"r{done}/лимит")
@@ -180,7 +194,7 @@ class Agent:
             self.token_budget.settle(a.round_reserve, rec["tokens"])
             self.tokens[n] += rec["tokens"]
             save_mem(f"{n}-{k}", {"rounds": done + 1, "memory": memory,
-                                  "tokens": mem.get("tokens", 0) + rec["tokens"]})
+                                  "tokens": mem.get("tokens", 0) + rec["tokens"]}, self.memory_dir)
             self.log.event(kind="round", **rec)
             for result in rec["results"]:
                 self.submission.record_hacks(n, result["hacked"])
@@ -199,6 +213,14 @@ class Agent:
     def table(self, title: str) -> None:
         self.log(format_table(title, self.judges, self.status, self.broken, self.wanted,
                               self.token_budget.total_tokens, self.a.total_budget))
+        if self.submitter:  # сдаём сразу: при равенстве баллов выше тот, чей последний взлом раньше
+            try:
+                sent = self.submitter.submit(title)
+            except ValueError as e:
+                self.log(f"Отправка {title} не собрана: {e}")
+                sent = {"label": title, "error": str(e)}
+            if sent:
+                self.log.event(kind="submit", **sent)
 
     def run(self) -> int:
         a = self.a
@@ -208,7 +230,7 @@ class Agent:
         tasks = task_dirs(a.problems, a.tasks)
         with ThreadPoolExecutor(a.parallel) as ex:
             list(ex.map(self.prepare, tasks))
-            self.table("после фазы 0 (spec + стресс)")
+            self.table("после фазы 0 (spec + стресс + мутации)")
             for rnd in range(1, a.rounds + 1):
                 if self.stop.is_set():
                     break
@@ -260,6 +282,10 @@ def main(argv=None, *, prog=None) -> int:
     ap.add_argument("-j", "--workers", type=int, default=config.DEFAULT_WORKERS,
                     help="потоков на прогон тестов (0 = ядра / число задач)")
     ap.add_argument("--no-stress", action="store_true")
+    ap.add_argument("--no-mutate", action="store_true",
+                    help="без мутаций тестов: ни после стресса, ни вокруг генераторов гипотез")
+    ap.add_argument("--mutate-time", type=float, default=config.DEFAULT_MUTATE_TIME,
+                    help="секунд мутаций на задачу после стресса")
     ap.add_argument("--no-cot", action="store_true")
     ap.add_argument("--no-experts", action="store_true")
     critic_group = ap.add_mutually_exclusive_group()
@@ -273,9 +299,13 @@ def main(argv=None, *, prog=None) -> int:
     ap.add_argument("--respec", action="store_true", help="перегенерировать validator/gen/checker")
     ap.add_argument("--no-cross", action="store_true", help="не проверять тесты на других решениях задачи")
     ap.add_argument("--no-save", action="store_true", help="не писать в found/")
+    ap.add_argument("--submit", action="store_true",
+                    help="отправлять новые тесты после фазы 0 и каждого раунда командой из SUBMIT_CMD")
     a = ap.parse_args(argv)
     if any(x < 0 for x in (a.budget, a.total_budget, a.round_reserve, a.spec_reserve, a.repair_limit)):
         ap.error("токенные бюджеты и резервы не могут быть отрицательными")
+    if a.submit and not config.submit_command():
+        ap.error("--submit требует SUBMIT_CMD, например SUBMIT_CMD='python client.py submit {zip}'")
     if a.pairs:
         bad = [p for p in a.pairs if not re.fullmatch(r"\d+-\d+", p)]
         if bad:

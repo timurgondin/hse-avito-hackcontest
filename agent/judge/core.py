@@ -13,6 +13,28 @@ from agent.problem import found_test, input_limit, limits, readable_artifact, so
 from .sandbox import HACKS, PYTHON, TLE_MARGIN, TOOL_ENV, Run, command, last_line, run, same_tokens
 
 
+def validate_input(inp: str, max_input: int | None, validator: Path | None) -> tuple[bool | None, str]:
+    """(годен ли вход, почему). None — валидатора нет. Решения не нужны, поэтому этим пользуется и pack."""
+    # Лимит размера проверяем сами: модель в validator.py его пропускает («это не формат»).
+    size = len(inp.encode("utf-8"))
+    if max_input is not None and size > max_input:
+        return False, f"размер входа {size} байт больше лимита {max_input} байт из условия"
+    if not validator:
+        return None, ""
+    r = run([PYTHON, str(validator.resolve())], inp, VALIDATOR_TIMEOUT, env=TOOL_ENV)
+    if r.status == "TLE":
+        # Валидаторы от модели часто проверяют гарантии попарно, за O(N^2): на максимальном входе они не успевают,
+        # и без этого все TLE-тесты задачи стали бы INVALID. Такой вход считаем непроверенным, как без валидатора;
+        # эталон всё равно обязан уложиться в лимиты (BAD_TEST), а взлом помечается valid=None.
+        return None, f"validator не успел за {VALIDATOR_TIMEOUT:g} с: вход не проверен"
+    return r.code == 0, (r.err or r.out).strip()[-300:]
+
+
+def task_validator(task: Path) -> Path | None:
+    validator = readable_artifact(task, VALIDATOR_FILE)
+    return validator if validator.exists() else None
+
+
 @dataclass
 class Verdict:
     verdict: str
@@ -44,8 +66,7 @@ class Judge:
             except RuntimeError as e:  # одно несобравшееся решение не должно ронять всю задачу
                 self.broken[k] = str(e)
                 print(f"[judge] {srcs[k].name} не собрался, пропускаю:\n{e}", file=sys.stderr)
-        validator = readable_artifact(self.task, VALIDATOR_FILE)
-        self.validator = validator if validator.exists() else None
+        self.validator = task_validator(self.task)
         self.check = self._load_checker()
 
     def _load_checker(self):
@@ -58,16 +79,7 @@ class Judge:
         return mod.check
 
     def validate(self, inp: str) -> tuple[bool | None, str]:
-        # Лимит размера проверяем сами: модель в validator.py его пропускает («это не формат»).
-        size = len(inp.encode("utf-8"))
-        if self.max_input is not None and size > self.max_input:
-            return False, f"размер входа {size} байт больше лимита {self.max_input} байт из условия"
-        if not self.validator:
-            return None, ""
-        r = run([PYTHON, str(self.validator.resolve())], inp, VALIDATOR_TIMEOUT, env=TOOL_ENV)
-        if r.status == "TLE":
-            return False, "validator timeout"
-        return r.code == 0, (r.err or r.out).strip()[-300:]
+        return validate_input(inp, self.max_input, self.validator)
 
     def reference(self, inp: str) -> Run:
         return run(self.correct, inp, self.tl * CORRECT_TL)

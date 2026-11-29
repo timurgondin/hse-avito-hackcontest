@@ -19,21 +19,29 @@ def route(cls: str, cfg: Config) -> dict:
 
 
 class TokenBudget:
-    """Общий счётчик запросов и резервы для параллельных задач."""
+    """Общий токенный бюджет запуска и резервы под LLM-шаги параллельных задач.
+
+    Резерв берётся с запасом до начала шага, а после шага заменяется фактическим расходом. Если места нет, но
+    резерв держат другие шаги, ждём их отчёта: обычно они тратят меньше резерва, и место освобождается. Отказ
+    только тогда, когда чужих резервов нет, а бюджета всё равно не хватает. Шаг держит не больше одного резерва
+    и сам никогда не ждёт, поэтому ожидание не может зациклиться.
+    """
 
     def __init__(self, limit: int):
         self.limit = limit
         self.total_tokens = 0
         self.reserved_tokens = 0
-        self.token_lock = threading.Lock()
+        self.token_lock = threading.Condition()
 
     def reserve(self, amount: int) -> bool:
         """Резервирует токены под LLM-шаг; False, если общий бюджет запуска кончился."""
         if not self.limit:
             return True
         with self.token_lock:
-            if self.total_tokens + self.reserved_tokens + amount > self.limit:
-                return False
+            while self.total_tokens + self.reserved_tokens + amount > self.limit:
+                if not self.reserved_tokens:
+                    return False
+                self.token_lock.wait()
             self.reserved_tokens += amount
             return True
 
@@ -41,3 +49,4 @@ class TokenBudget:
         with self.token_lock:
             self.reserved_tokens -= reserved
             self.total_tokens += used
+            self.token_lock.notify_all()

@@ -21,58 +21,57 @@ def format_hypothesis(h: Hypothesis) -> str:
         f"cost: {h.cost or 'не указана'}",
     ))
 
+# Статус каждой проверенной гипотезы. Их смысл и что с ними делать объясняет промпт prompts/memory.md.
+REFUTED, UNTESTED, INFEASIBLE, UNRELIABLE = "ОПРОВЕРГНУТА", "НЕ ПРОВЕРЕНА", "НЕДОПУСТИМА", "НЕДОСТОВЕРНО"
+
+
+def memory_status(r: dict) -> tuple[str, str]:
+    """(статус, что произошло) по итогу проверки гипотезы. Единственное место, где исход превращается в вывод."""
+    tests, verdicts = r["tests"], r["verdicts"]
+    if r.get("analysis_error"):
+        return UNTESTED, f"аналитик не дал пригодной конструкции: {r['analysis_error']}"
+    if r["gen_errors"] and not tests and r.get("gen_error", "").startswith("INPUT_LIMIT:"):
+        return INFEASIBLE, f"construction не помещается в лимит размера входа: {r['gen_error']}"
+    if r["gen_errors"] and not tests:
+        return UNTESTED, f"генератор не дал ни одного теста: {r['gen_error']}"
+    if tests and verdicts.get("INVALID", 0) == tests:
+        return INFEASIBLE, f"валидатор отклонил все тесты: {r['invalid_why']}"
+    if r["bad_why"] and verdicts.get("BAD_TEST", 0) * 2 >= tests:
+        return INFEASIBLE, f"на этих тестах падает или не укладывается правильное решение: {r['bad_why']}"
+    if verdicts.get("CHECKER_ERROR", 0):
+        return UNRELIABLE, f"checker дал ошибку на {verdicts['CHECKER_ERROR']} тестах"
+    v = ", ".join(f"{k} {c}" for k, c in verdicts.items())
+    seen = f"{tests} тестов, вердикты [{v}]"
+    if r.get("mutated"):
+        return REFUTED, f"{seen}; ещё {r['mutated']} допустимых мутантов этих тестов (равные числа, ±1, 0/1/2) тоже прошли"
+    if tests <= MEMORY_LOW_TEST_COUNT and r.get("dups", 0) >= SINGLE_TEST_DUP_LIMIT:
+        return UNTESTED, f"{seen}; генератор печатал один и тот же тест при любом seed"
+    if (r["type"] == "TLE" or r["cls"] == "tle") and r.get("needs_repair"):
+        return UNTESTED, f"{seen}; время не набрано: {r.get('repair_reason', '')}"
+    return REFUTED, seen
+
+
 def format_memory(results: list[dict], tl: float) -> str:
     lines = []
     for r in results:
-        head = f"- [{r['cls']}/{r['type']}] {r['trigger'] or 'без описания'}"
-        details = []
-        if r.get("mechanism"):
-            details.append(f"механизм: {r['mechanism']}")
+        status, what = memory_status(r)
+        line = f"- {status} [{r['cls']}/{r['type']}] {r['trigger'] or 'без описания'} → {what}"
+        if (r["type"] == "TLE" or r["cls"] == "tle") and status != INFEASIBLE:
+            if r["tests"]:
+                line += (f"; максимум времени неправильного {r['max_cpu']:.2f} с "
+                         f"(правильное {r['ref_cpu_at_max']:.2f} с) при TL {tl} с, "
+                         f"размер {r.get('best_input_bytes', 0)} байт")
+            if r.get("tle_checks"):
+                line += (f"; подтверждённых TLE-серий: {r.get('tle_confirmed', 0)}, "
+                         f"проверочных запусков: {r['tle_checks']}")
+        if status == REFUTED and r["sample_ok"]:
+            line += f"; пример теста, где ответы совпали: {' / '.join(r['sample_ok'].strip().splitlines())[:200]}"
+        details = [f"механизм: {r['mechanism']}"] if r.get("mechanism") else []
         if r.get("construction"):
             details.append(f"конструкция: {r['construction']}")
-        if r.get("analysis_error"):
-            lines.append(f"{head} → аналитик не дал пригодной конструкции: {r['analysis_error']}. "
-                         "Гипотеза НЕ ПРОВЕРЕНА: выведи другую полную конструкцию, а не генератор.")
-        elif r["gen_errors"] and not r["tests"] and r.get("gen_error", "").startswith("INPUT_LIMIT:"):
-            lines.append(f"{head} → construction превысила точный лимит размера входа: {r['gen_error']}. "
-                         "Гипотеза НЕ ПРОВЕРЕНА: замени construction на совместимое с байтовым лимитом семейство, "
-                         "а не пытайся напечатать прежний большой вход."
-                         + (f" ({'; '.join(details)})" if details else ""))
-        elif r["gen_errors"] and not r["tests"]:
-            lines.append(f"{head} → генератор падает: {r['gen_error']}. Гипотеза НЕ ПРОВЕРЕНА: "
-                         "исправь генератор и проверь ту же причину"
-                         + (f" ({'; '.join(details)})" if details else ""))
-        elif r["tests"] and r["verdicts"].get("INVALID", 0) == r["tests"]:
-            lines.append(f"{head} → все тесты нарушают ограничения: {r['invalid_why']}. Гипотеза НЕ ПРОВЕРЕНА: "
-                         "построй допустимый тест для той же причины"
-                         + (f" ({'; '.join(details)})" if details else ""))
-        elif r["bad_why"] and r["verdicts"].get("BAD_TEST", 0) * 2 >= r["tests"]:
-            lines.append(f"{head} → правильное решение падает на этих тестах, значит они нарушают условие: "
-                         f"{r['bad_why']}. "
-                         "Гипотеза НЕ ПРОВЕРЕНА: исправь вход"
-                         + (f" ({'; '.join(details)})" if details else ""))
-        elif r["verdicts"].get("CHECKER_ERROR", 0):
-            lines.append(f"{head} → checker дал ошибку на {r['verdicts']['CHECKER_ERROR']} тестах; "
-                         "WA здесь пока недостоверен, ищи только RE/TLE или другой класс ошибки")
-        else:
-            v = ", ".join(f"{k} {c}" for k, c in r["verdicts"].items())
-            msg = f"{head} → {r['tests']} тестов, вердикты [{v}]"
-            if r["tests"] <= MEMORY_LOW_TEST_COUNT and r.get("dups", 0) >= SINGLE_TEST_DUP_LIMIT:
-                msg += " (генератор печатал один и тот же тест при любом seed, гипотеза толком не проверена)"
-            if r["type"] == "TLE" or r["cls"] == "tle":
-                msg += (f"; максимум времени неправильного {r['max_cpu']:.2f} с "
-                        f"(правильное {r['ref_cpu_at_max']:.2f} с) при TL {tl} с, "
-                        f"размер {r.get('best_input_bytes', 0)} байт")
-                if r.get("tle_checks"):
-                    msg += (f"; подтверждённых TLE-серий: {r.get('tle_confirmed', 0)}, "
-                            f"проверочных запусков: {r['tle_checks']}")
-                if r.get("needs_repair"):
-                    msg += f"; НУЖНО МАСШТАБИРОВАТЬ ТУ ЖЕ КОНСТРУКЦИЮ: {r.get('repair_reason', '')}"
-            if r["sample_ok"]:
-                msg += f"; пример теста, где ответы совпали: {' / '.join(r['sample_ok'].strip().splitlines())[:200]}"
-            if details:
-                msg += f"; {'; '.join(details)}"
-            lines.append(msg)
+        if details:
+            line += f" ({'; '.join(details)})"
+        lines.append(line)
     return "\n".join(lines)
 
 def complete_hypothesis(h: Hypothesis) -> bool:

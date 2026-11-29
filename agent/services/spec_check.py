@@ -5,7 +5,7 @@ import importlib.util
 import tempfile
 from pathlib import Path
 
-from agent.config import SPEC_CHECK_TIMEOUT, SPEC_GEN_SEEDS, SPEC_MIN_UNIQUE
+from agent.config import SPEC_CHECK_TIMEOUT, SPEC_GEN_MAX_BAD, SPEC_GEN_SEEDS, SPEC_MIN_UNIQUE
 from agent.judge import PYTHON, TOOL_ENV, command, last_line, run, same_tokens
 from agent.problem import examples, source, statement
 
@@ -41,24 +41,27 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None,
     try:
         ref_cmd = command(source(task, "correct"))
         outs = set()
+        bad: list[str] = []  # проблемы отдельных seed; до SPEC_GEN_MAX_BAD штук генератор всё равно годен
         for seed in range(1, SPEC_GEN_SEEDS + 1):
+            if len(bad) > SPEC_GEN_MAX_BAD:
+                break
             r = run([PYTHON, g.name, str(seed)], "", SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
             if r.status != "OK" or not r.out.strip():
-                gp.append(f"генератор на seed {seed}: {r.status}, {last_line(r.err) or 'пустой вывод'}")
-                break
-            outs.add(r.out)
+                bad.append(f"генератор на seed {seed}: {r.status}, {last_line(r.err) or 'пустой вывод'}")
+                continue
             if vcode:
                 vr = run([PYTHON, v.name], r.out, SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
                 if vr.status != "OK":
-                    gp.append(f"генератор на seed {seed} выдал тест, который не прошёл валидатор "
-                              f"({last_line(vr.err or vr.out)}):\n```\n{r.out[:600]}```")
-                    break
+                    bad.append(f"генератор на seed {seed} выдал тест, который не прошёл валидатор "
+                               f"({last_line(vr.err or vr.out)}):\n```\n{r.out[:600]}```")
+                    continue
             ref = run(ref_cmd, r.out, SPEC_CHECK_TIMEOUT)
             if ref.status != "OK":
-                gp.append(f"правильное решение падает на тесте генератора (seed {seed}): {last_line(ref.err)}. "
-                          f"Значит тест нарушает условие, а валидатор это пропустил: почини оба.\n"
-                          f"```\n{r.out[:600]}```")
-                break
+                bad.append(f"правильное решение падает на тесте генератора (seed {seed}): {last_line(ref.err)}. "
+                           f"Значит тест нарушает условие, а валидатор это пропустил: почини оба.\n"
+                           f"```\n{r.out[:600]}```")
+                continue
+            outs.add(r.out)
             if check is not None and not cp:
                 try:
                     ok = bool(check(r.out, ref.out, ref.out))
@@ -70,6 +73,8 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None,
                 if not ok:
                     cp.append(f"checker отверг вывод правильного решения на тесте генератора (seed {seed}){ref_err}. "
                               f"Тест:\n```\n{r.out[:600]}```\nВывод правильного решения:\n```\n{ref.out[:600]}```")
+        if len(bad) > SPEC_GEN_MAX_BAD:
+            gp.append(bad[0])
         if not gp and len(outs) < SPEC_MIN_UNIQUE:
             gp.append(f"генератор почти не меняется: {len(outs)} разных тестов на {SPEC_GEN_SEEDS} seed. "
                       "Генерируй параметры "

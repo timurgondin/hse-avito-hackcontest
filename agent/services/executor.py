@@ -55,7 +55,8 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
         (workdir / f"hack-{j.n}-{k}.in").write_bytes(inp.encode())
         overwrite = force_save if isinstance(force_save, bool) else k in force_save
         saved = j.save(k, inp, force=overwrite) if save else None
-        res.hacked[k] = {"verdict": v.verdict, "seed": s, "why": v.why[:200], "saved": str(saved) if saved else None}
+        res.hacked[k] = {"verdict": v.verdict, "seed": s, "why": v.why[:200], "saved": str(saved) if saved else None,
+                         "valid": v.valid}  # None: валидатора нет или он не успел
 
     def observe(k: str, v, inp: str, s: int, stat_k: str) -> None:
         """Собирает телеметрию основной цели для следующего автономного шага."""

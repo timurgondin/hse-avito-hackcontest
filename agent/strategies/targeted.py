@@ -1,4 +1,4 @@
-"""Один раунд по выбранной паре: гипотезы, генераторы, проверка и память."""
+"""Один раунд по выбранной паре: гипотезы, генераторы, проверка, мутации вокруг тестов гипотезы и память."""
 from __future__ import annotations
 
 import threading
@@ -14,6 +14,7 @@ from agent.judge import Judge
 from agent.logger import console
 from agent.models import Hypothesis, HypResult
 from agent.services.executor import execute
+from agent.services.mutator import mutation_generator
 from agent.services.planner import route
 
 
@@ -78,7 +79,25 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         (workdir / f"r{rnd}-h{h.idx}-repair.md").write_text(repair_text, encoding="utf-8")
         return repaired
 
+    def search_around(h: Hypothesis, r: HypResult, name: str) -> None:
+        """Мутации вокруг валидных тестов генератора гипотезы. Writer часто печатает один почти нужный вход."""
+        if not cfg.mutate or k in broken or h.type == "TLE" or h.cls == "tle":
+            return
+        if r.tests <= r.verdicts.get("INVALID", 0) + r.verdicts.get("BAD_TEST", 0):
+            return  # ни одного валидного теста: мутировать нечего, это дело ремонта
+        m = execute(j, mutation_generator(workdir / f"{name}.py"), f"{name}-mutate", k, broken, workdir,
+                    others=others, save=cfg.save, trust_wa=trust_wa, force_save=force_save, hyp=h, lock=lock,
+                    max_tests=cfg.max_tests, workers=cfg.workers, time_budget=cfg.mutate_time)
+        m.cls, m.via = "mutate", "around"  # в статистике классов мутации отдельно от гипотез
+        # окрестность тестов гипотезы тоже проверена; недопустимые мутанты ничего не доказывают. Пишем и в память,
+        # и в лог раунда, чтобы Аналитик и agent.report видели один и тот же статус гипотезы
+        results[-1]["mutated"] = memory[-1]["mutated"] = (m.tests - m.verdicts.get("INVALID", 0)
+                                                          - m.verdicts.get("BAD_TEST", 0))
+        results.append(asdict(m))
+        report(h, m, " mutate")
+
     for h in hyps:
+        repaired_first = False
         if not cfg.oneshot:
             if not complete_hypothesis(h):
                 r = HypResult(h.idx, h.cls, h.type, h.trigger,
@@ -107,11 +126,16 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
                 report(h, r)
                 continue
             h.code = repaired
+            repaired_first = True
         p = route(h.cls if h.type != "TLE" else "tle", cfg)
         r = execute(j, h.code, f"r{rnd}-h{h.idx}", k, broken, workdir, others=others, save=cfg.save,
                     trust_wa=trust_wa, force_save=force_save, hyp=h, lock=lock, **p)
+        r.via = "repair" if repaired_first else ("oneshot" if cfg.oneshot else "writer")
         remember(h, r)
         report(h, r)
+        if k in broken:
+            break
+        search_around(h, r, f"r{rnd}-h{h.idx}")
         if k in broken:
             break
         if cfg.repair and repairs_used < cfg.repair_limit and r.needs_repair:
@@ -121,8 +145,10 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
                 repaired_result = execute(j, h.code, f"r{rnd}-h{h.idx}-repair", k, broken, workdir,
                                           others=others, save=cfg.save, trust_wa=trust_wa,
                                           force_save=force_save, hyp=h, lock=lock, **p)
+                repaired_result.via = "repair"
                 remember(h, repaired_result)
                 report(h, repaired_result, " repair")
+                search_around(h, repaired_result, f"r{rnd}-h{h.idx}-repair")
             else:
                 note = "repair не вернул блок Python"
                 r.gen_error = (r.gen_error + "; " if r.gen_error else "") + note

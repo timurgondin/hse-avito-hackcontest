@@ -1,5 +1,6 @@
 """Сравнение с эталонами, записанными до рефакторинга."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -51,12 +52,20 @@ def test_rendered_prompts():
         assert value.encode("utf-8") == (s.GOLDEN / "rendered" / f"{name}.md").read_bytes(), name
 
 
+def compare_saved(name, actual):
+    """Снимок по файлам runs/: каждый прогон агента добавляет новые, поэтому сравниваем только зафиксированные."""
+    expected = json.loads((s.GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
+    actual = json.loads(json.dumps(actual, ensure_ascii=False))
+    assert expected.keys() <= actual.keys(), sorted(expected.keys() - actual.keys())[:5]
+    assert {key: actual[key] for key in expected} == expected
+
+
 def test_parse_saved_answers():
-    compare("answers", s.parsed_answers())
+    compare_saved("answers", s.parsed_answers())
 
 
 def test_prepare_saved_generators():
-    compare("generator_prep", s.generator_prep())
+    compare_saved("generator_prep", s.generator_prep())
 
 
 def test_static_signals():
@@ -138,3 +147,197 @@ def test_legacy_artifact_reads_and_respec_writes(cli_repo, monkeypatch):
         assert (task / name).read_bytes() == content
         assert artifact_path(task, name).exists()
     assert not artifact_path(task, CHECKER_FILE).exists()
+
+
+def test_mutation_wrapper(tmp_path):
+    """Мутант детерминирован по seed, сохраняет всё, кроме чисел, и меняет не больше трёх чисел базового теста."""
+    import re
+    import subprocess
+    import sys
+
+    from agent.services.mutator import mutation_generator
+
+    base = tmp_path / "base.py"
+    base.write_text("import sys\nb = int(sys.argv[1])\nprint(5, 10)\nprint(*range(b, b + 5))\n")
+    wrapper = tmp_path / "mut.py"
+    wrapper.write_text(mutation_generator(base, per_base=4))
+
+    def numbers(seed):
+        o = subprocess.run([sys.executable, str(wrapper), str(seed)], capture_output=True, text=True,
+                           check=True).stdout
+        assert re.sub(r"-?\d+", "#", o) == "# #\n# # # # #\n"
+        return re.findall(r"-?\d+", o)
+
+    assert numbers(3) == numbers(3)
+    for seeds, b in ((range(1, 5), 1), (range(5, 9), 2)):  # seed 1–4 мутируют базовый тест 1, seed 5–8 тест 2
+        expected = ["5", "10", *map(str, range(b, b + 5))]
+        mutants = [numbers(seed) for seed in seeds]
+        assert all(sum(x != y for x, y in zip(m, expected)) <= 3 for m in mutants)
+        assert any(m != expected for m in mutants)
+
+
+def test_mutate_phase(cli_repo):
+    """Фаза мутаций идёт без LLM, пишет событие mutate и с --no-save не трогает found/."""
+    before = {p: p.read_bytes() for p in (cli_repo / "problems").glob("*/found/*")}
+    actual = s.smoke(cli_repo, ["--tasks", "4", "--rounds", "0", "--no-save", "--no-stress", "--retry-found",
+                                   "--mutate-time", "5"])
+    assert actual["returncode"] == 0
+    assert [e["kind"] for e in actual["events"]] == ["config", "spec", "mutate", "summary"]
+    assert before == {p: p.read_bytes() for p in (cli_repo / "problems").glob("*/found/*")}
+
+
+def test_round_mutates_around_hypothesis(cli_repo, monkeypatch):
+    """Генератор гипотезы печатает один валидный тест и не ломает цель: раунд гоняет мутанты вокруг него."""
+    from agent import run
+
+    answers = {
+        "analyst": "### Гипотеза 1\nclass: logic\ntype: WA\ntrigger: малые веса\nmechanism: ошибка в dp\n"
+                   "construction: N = 3, веса и стоимости до 10\ncost: неприменимо\n",
+        "writer": "```python\nprint(3, 10)\nprint(1, 2, 3)\nprint(4, 5, 6)\n```\n",
+    }
+    monkeypatch.setattr(s.llm, "ask", lambda messages, *, max_tokens, tag, **kw:
+                        (answers[tag.split()[0]], {"total_tokens": 7, "finish": "stop"}))
+    monkeypatch.chdir(cli_repo)
+    assert run.main(["--pairs", "4-5", "--retry-found", "--rounds", "1", "--hyp", "1", "--no-stress", "--no-save",
+                     "--no-repair", "--mutate-time", "1", "--time", "5", "--tests", "20"]) == 0
+    log, = (cli_repo / "runs").glob("agent-*/log.jsonl")
+    rounds = [e for e in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if e["kind"] == "round"]
+    results = rounds[0]["results"]
+    assert [r["cls"] for r in results] == ["logic", "mutate"]
+    assert results[0]["tests"] == 1 and results[1]["tests"] > 1
+    valid = results[1]["tests"] - results[1]["verdicts"].get("INVALID", 0) - results[1]["verdicts"].get("BAD_TEST", 0)
+    assert results[0]["mutated"] == valid  # Аналитик и agent.report видят одинаковый статус гипотезы
+    from agent import report
+    outcome = report.agent_run(log, cli_repo / "problems")["outcomes"]
+    assert outcome == ({"ВЗЛОМ": 1} if "5" in results[1]["hacked"] else {"ОПРОВЕРГНУТА": 1})
+
+
+def test_token_budget_waits_for_reservations():
+    """Пара не получает «общий бюджет», пока чужие резервы ещё могут вернуться; отказ, только когда ждать нечего."""
+    import threading
+
+    from agent.services.planner import TokenBudget
+
+    b = TokenBudget(100)
+    assert b.reserve(60)
+    got = []
+    waiter = threading.Thread(target=lambda: got.append(b.reserve(60)))
+    waiter.start()
+    waiter.join(0.2)
+    assert waiter.is_alive() and not got   # ждёт, а не отказывает
+    b.settle(60, 10)                       # первый шаг потратил 10 вместо 60
+    waiter.join(2)
+    assert got == [True] and b.total_tokens == 10 and b.reserved_tokens == 60
+    b.settle(60, 50)
+    assert not b.reserve(60)               # 60 потрачено, чужих резервов нет: честный отказ
+    assert TokenBudget(0).reserve(10**9)   # 0 = без ограничения
+
+
+def test_report_attributes_hacks(tmp_path):
+    """Сводка приписывает взлом первому приёму, который его нашёл, и считает исходы гипотез без мутаций."""
+    from agent import report
+
+    def result(cls, hacked=(), tests=5, verdicts=None, via=""):
+        return {"cls": cls, "type": "WA", "trigger": "t", "tests": tests, "dups": 0, "gen_errors": 0, "gen_error": "",
+                "verdicts": verdicts or {"OK": tests}, "hacked": {k: {"verdict": "WA"} for k in hacked},
+                "invalid_why": "", "bad_why": "", "sample_ok": "", "via": via}
+
+    events = [
+        {"kind": "config", "tasks": ["4"], "pairs": [], "rounds": 1, "hyp": 2, "retry_found": True},
+        {"kind": "spec", "task": "4", "tokens": 0},
+        {"kind": "stress", "task": "4", "result": result("stress", hacked=["1", "2"])},
+        {"kind": "mutate", "task": "4", "result": result("mutate", hacked=["2", "3"])},
+        {"kind": "round", "task": "4", "k": "4", "mode": "analyst+writer", "results": [
+            result("logic", tests=3, verdicts={"INVALID": 3}, via="writer"),
+            result("logic", tests=1, via="writer"),
+            result("mutate", hacked=["4"], via="around")]},
+        {"kind": "summary", "total_tokens": 9000, "minutes": 1.5, "status": {}},
+    ]
+    run_dir = tmp_path / "agent-x"
+    run_dir.mkdir()
+    (run_dir / "log.jsonl").write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in events))
+    r = report.agent_run(run_dir / "log.jsonl", s.ROOT / "problems")
+    assert r["source"] == {"4-1": "stress", "4-2": "stress", "4-3": "mutate", "4-4": "around"}
+    assert len(r["pairs"]) == 5 and r["tokens"] == 9000
+    assert r["outcomes"] == {"НЕДОПУСТИМА": 1, "ВЗЛОМ": 1}  # взлом мутантами вокруг гипотезы засчитан гипотезе
+    assert "| 4/5 | 2 | 1 |" in report.table([r])
+
+
+def test_submitter_sends_only_new_valid_tests(cli_repo, tmp_path):
+    """Отправляются кандидаты, прошедшие validator; засчитанные и уже отправленные повторно не уходят."""
+    import shlex
+    import sys
+
+    from agent.services import manifest
+    from agent.submit import Submitter
+
+    sink = tmp_path / "sent.txt"
+    script = f"import sys, zipfile; open({str(sink)!r}, 'a').write(' '.join(zipfile.ZipFile(sys.argv[1]).namelist()) + chr(10))"
+    command = f"{shlex.quote(sys.executable)} -c {shlex.quote(script)} {{zip}}"
+    problems = cli_repo / "problems"
+    sub = Submitter(command, problems, tmp_path / "run", log=lambda *a, **k: None)
+    first = sub.submit("после фазы 0")
+    statuses = manifest.load(problems)
+    expected = sorted(n for n, st in statuses.items() if st == "candidate" and (problems / n.split("-")[0] / "found" / n).exists()
+                      and n != "9-3.in")  # пустой 9-3.in validator не пропускает
+    assert first["returncode"] == 0 and sorted(sink.read_text().split()) == expected
+    assert sub.submit("после раунда 1") is None
+
+
+def test_final_tasks_keep_separate_memory_and_submissions(cli_repo, tmp_path, monkeypatch):
+    """Задачи финала в своей папке: память раундов не смешивается с онлайн-задачами тех же номеров."""
+    import shutil
+
+    from agent import config
+    from agent.submit import Submitter
+
+    monkeypatch.chdir(cli_repo)
+    assert config.memory_dir(Path("problems")) == config.MEMORY_DIR
+    final = cli_repo / "final"
+    final.mkdir()
+    shutil.copytree(cli_repo / "problems" / "4", final / "4")
+    assert config.memory_dir(Path("final")) == config.RUNS_DIR / "memory-final"
+    s.smoke(cli_repo, ["--problems", "final", "--tasks", "4", "--rounds", "0", "--no-save", "--stress-time", "1",
+                       "--mutate-time", "1", "--retry-found"])
+    assert (cli_repo / "runs" / "memory-final" / "4-stress.json").exists()
+    assert not (cli_repo / "runs" / "memory").exists()
+    sent = Submitter("true {zip}", cli_repo / "problems", tmp_path, log=lambda *a, **k: None, tasks=["4"])
+    assert sent.submit("x") is None  # у задачи 4 все тесты засчитаны: отправлять нечего
+
+
+def test_spec_generator_tolerates_a_few_bad_seeds(cli_repo):
+    """Один упавший seed из 30 не выкидывает генератор; систематически падающий выкидывает."""
+    from agent.problem import artifact_path
+    from agent.services.spec_check import check_gen
+
+    task = cli_repo / "problems" / "4"
+    validator = artifact_path(task, "validator.py").read_text(encoding="utf-8")
+    gen = ("import random, sys\ns = int(sys.argv[1])\nif s in BAD: raise ValueError('empty range in randint(2, 1)')\n"
+           "r = random.Random(s); n = r.randint(1, 5)\nprint(n, r.randint(1, 50))\n"
+           "print(*[r.randint(1, 20) for _ in range(n)])\nprint(*[r.randint(1, 20) for _ in range(n)])\n")
+    assert check_gen(task, gen.replace("BAD", "{28}"), validator) == ([], [])
+    problems, _ = check_gen(task, gen.replace("BAD", "set(range(1, 31))"), validator)
+    assert problems and "seed 1" in problems[0]
+
+
+def test_writer_sees_input_format_from_example(cli_repo):
+    """Writer не видит примеров целиком, но видит первый вход как образец формата."""
+    from agent.agents.context import generator_context
+    from agent.problem import examples, statement
+
+    j = s.judge.Judge(cli_repo / "problems" / "4")
+    text = generator_context(j)["statement"]
+    first = examples(statement(j.task))[0][0]
+    assert "## Точный формат входа на примере из условия" in text and first in text
+    assert "**Вывод**" not in text  # выводы примеров по-прежнему не показываем
+
+
+def test_validator_timeout_means_unverified(tmp_path, monkeypatch):
+    """Валидатор, который не успел, не превращает вход в INVALID: вход считается непроверенным."""
+    from agent.judge import core
+
+    slow = tmp_path / "validator.py"
+    slow.write_text("import time\ntime.sleep(5)\n")
+    monkeypatch.setattr(core, "VALIDATOR_TIMEOUT", 0.5)
+    ok, why = core.validate_input("1\n", None, slow)
+    assert ok is None and "не проверен" in why

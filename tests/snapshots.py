@@ -271,10 +271,10 @@ def smoke(cwd: Path, args: list[str], *, replay: bool = False) -> dict:
 
 
 def cached_args(n: str) -> list[str]:
-    return ["--tasks", n, "--rounds", "0", "--no-save", "--stress-time", "5"]
+    return ["--tasks", n, "--rounds", "0", "--no-save", "--stress-time", "5", "--no-mutate"]
 
 
 REPLAY_ARGS = [
     "--pairs", "3-2", "--rounds", "1", "--fresh-memory", "--no-save", "--no-stress",
-    "--time", "5", "--tests", "20",
+    "--time", "5", "--tests", "20", "--no-mutate",
 ]

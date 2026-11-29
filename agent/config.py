@@ -5,7 +5,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ANALYST_TOKENS = 1400   # только короткие структурированные гипотезы, без длинного CoT
+ANALYST_TOKENS = 2000   # короткие структурированные гипотезы без длинного CoT; при 1400 вторая гипотеза часто обрывалась без construction/cost
 CRITIC_TOKENS = 1200    # дополнительный, выключенный по умолчанию режим проверки
 WRITER_TOKENS = 1500    # один компактный генератор за вызов
 REPAIR_TOKENS = 1100    # только восстановление исполняемого генератора, без повторного анализа
@@ -15,6 +15,15 @@ SALVAGE_TOKENS = 650    # дозапрос «только гипотезы», е
 # много времени не съест: execute() останавливает гипотезу после первой же ошибки генератора.
 GEN_TIMEOUT = 5.0
 TLE_CONFIRM_RUNS = 3
+
+# Мутации (без LLM): каждый тест генератора даёт MUTATIONS_PER_BASE мутантов. Мутация меняет 1–3 числа теста:
+# делает равным другому числу теста, сдвигает на ±1, ставит 0/1/2 или меняет два числа местами. Допустимость
+# мутанта проверяет validator.py, поэтому сами мутации ничего не знают о задаче.
+DEFAULT_MUTATE_TIME = 60.0   # секунд на задачу после стресса
+MUTATE_TESTS = 3000
+MUTATIONS_PER_BASE = 10
+MUTATE_ROUND_TIME = 20.0     # секунд мутаций вокруг генератора гипотезы, которая не взломала цель
+MUTATE_BASE_TIMEOUT = 4      # базовый генератор внутри обёртки; на всю обёртку действует GEN_TIMEOUT
 
 
 # Резерв токенов перед LLM-шагом (вход + выход) с запасом: параллельные задачи не должны вместе перескочить
@@ -70,6 +79,10 @@ SPEC_MAX_REPAIRS = 2
 SPEC_TOKENS = 6000
 SPEC_GEN_SEEDS = 30
 SPEC_MIN_UNIQUE = SPEC_GEN_SEEDS * 2 // 3
+# Сколько seed из SPEC_GEN_SEEDS генератору можно провалить (упал, пустой вывод, тест не прошёл валидатор или
+# уронил эталон). Без допуска один неудачный seed выкидывал генератор, и задача оставалась без стресса и мутаций;
+# плохие seed стресс и так отсеет вердиктами.
+SPEC_GEN_MAX_BAD = SPEC_GEN_SEEDS // 10
 SPEC_CHECK_TIMEOUT = 10
 
 # Маршрутизация и досрочное завершение гипотезы.
@@ -116,6 +129,8 @@ class Config:
     critic: bool = False
     repair: bool = True
     repair_limit: int = DEFAULT_REPAIR_LIMIT  # не больше одного дополнительного LLM-вызова на раунд
+    mutate: bool = True
+    mutate_time: float = MUTATE_ROUND_TIME
 
 
 def default_cxx() -> str:
@@ -155,6 +170,24 @@ def llm_settings() -> tuple[str, Path]:
 
 def team_api_key() -> str | None:
     return os.environ.get("TEAM_API_KEY")
+
+
+SUBMIT_INTERVAL = 30.0      # секунд между посылками команды (правило тест-системы)
+SUBMIT_TIMEOUT = 120
+
+
+def memory_dir(problems: Path) -> Path:
+    """Память раундов и seed отдельно для каждой папки задач: номера задач финала могут совпасть с онлайн-этапом."""
+    if problems.resolve() == PROBLEMS_DIR.resolve():
+        return MEMORY_DIR
+    return RUNS_DIR / f"memory-{problems.resolve().name}"
+
+
+def submit_command() -> str | None:
+    """SUBMIT_CMD: команда отправки архива с подстановкой {zip}, например «python client.py submit {zip}».
+
+    Точный интерфейс client.py организаторы показывают в кабинете во время соревнования."""
+    return os.environ.get("SUBMIT_CMD")
 
 
 def judge_build_dir() -> Path:

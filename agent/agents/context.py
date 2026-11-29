@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from agent.judge import Judge
-from agent.problem import code_block, source, statement
+from agent.problem import code_block, examples, source, statement
 from agent.services.static_signals import static_signals
 
 
@@ -25,10 +25,18 @@ def generator_context(j: Judge) -> dict:
     """Минимальный контекст для Writer-а: ему нужен формат, а не весь исходник решения.
 
     Разделение анализа и конструирования резко уменьшает расход токенов и не даёт Writer-у заново рассуждать о
-    баге вместо печати программы. Примеры условия отрезаем: генератор не должен копировать готовый вход из них.
+    баге вместо печати программы. Примеры условия отрезаем, чтобы генератор не копировал готовый вход, но первый
+    вход показываем как образец формата: в задаче 3 финала текст и примеры расходились (root на отдельной строке
+    против «N root»), валидатор следовал примерам, и Writer без них получал INVALID на всех тестах.
     """
-    text = statement(j.task)
+    full = statement(j.task)
+    text = full
     example = _EXAMPLE_HEADING.search(text)
     if example:
         text = text[:example.start()].rstrip()
+    sample = examples(full)
+    if sample:
+        text += ("\n\n## Точный формат входа на примере из условия\n"
+                 "Только чтобы видеть расположение чисел по строкам; этот вход как тест не используй.\n"
+                 f"```\n{sample[0][0]}```")
     return {"statement": text, "limits": _limits(j)}
