@@ -1,0 +1,35 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "n ≥ 2",
+   "mechanism": "в ветке `if a1[ix] <= a2[jx]` записывается `mer[i] = a[ix]`, а не `a1[ix]`, то есть берётся элемент из исходного неотсортированного массива `a`, а не из отсортированного подмассива `a1`, что ломает корректность слияния",
+   "construction": "любой вход с n ≥ 2, где элементы не упорядочены, например: n=2, a=[2,1]",
+   "cost": "неприменимо",
+   "tests": 7,
+   "dups": 0,
+   "verdicts": {
+    "OK": 4,
+    "WA": 3
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "4\n3 4 2 1\n",
+   "max_cpu": 0.03,
+   "ref_cpu_at_max": 0.033,
+   "max_input_bytes": 16,
+   "best_input_bytes": 14,
+   "best_seed": 5,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": ""
+  }
+ ],
+ "tokens": 2886
+}

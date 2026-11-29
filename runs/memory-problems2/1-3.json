@@ -1,0 +1,91 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "tle",
+   "type": "TLE",
+   "trigger": "n = 10^6",
+   "mechanism": "функция merge_sort рекурсивно вызывает себя и merge с ошибочным вычислением границ подмассивов, приводя к квадратичному числу операций; в частности, при (n - m) == 3 возвращается merge(merge_sort(...), merge_sort(...)), но параметры merge_sort передаются как (m, (n - m)//2 + m + 1) и ((n - m)//2 + m + 1, n), что при n - m = 3 даёт (m, m+2) и (m+2, n), т.е. второй подмассив длины 1, а первый — длины 2, но merge вызывается с индексами, не соответствующими реальным границам сливаемых частей, и в merge происходит чтение s1[y] при y, выходящем за границы текущего подмассива, что вызывает повторные рекурсивные вызовы и дублирование работы; в итоге глубина рекурсии и число операций в merge становятся пропорциональны n²",
+   "construction": "массив из 10^6 элементов, например, возрастающая последовательность от 1 до 10^6",
+   "cost": "n = 10^6, число операций в неправильном коде ~ O(n²) = 10¹², эталон — O(n log n) ≈ 2×10⁷ операций; при 10⁸ операций/сек на Python — ~100 сек против 0.2 сек",
+   "tests": 1,
+   "dups": 4,
+   "verdicts": {
+    "INVALID": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "",
+   "max_cpu": 0.0,
+   "ref_cpu_at_max": 0.0,
+   "max_input_bytes": 6888904,
+   "best_input_bytes": 0,
+   "best_seed": 0,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "input too large",
+   "bad_why": "",
+   "needs_repair": true,
+   "repair_reason": "все тесты невалидны: input too large"
+  },
+  {
+   "cls": "tle",
+   "type": "TLE",
+   "trigger": "n = 10^6",
+   "mechanism": "функция merge_sort рекурсивно вызывает себя и merge с ошибочным вычислением границ подмассивов, приводя к квадратичному числу операций; в частности, при (n - m) == 3 возвращается merge(merge_sort(...), merge_sort(...)), но параметры merge_sort передаются как (m, (n - m)//2 + m + 1) и ((n - m)//2 + m + 1, n), что при n - m = 3 даёт (m, m+2) и (m+2, n), т.е. второй подмассив длины 1, а первый — длины 2, но merge вызывается с индексами, не соответствующими реальным границам сливаемых частей, и в merge происходит чтение s1[y] при y, выходящем за границы текущего подмассива, что вызывает повторные рекурсивные вызовы и дублирование работы; в итоге глубина рекурсии и число операций в merge становятся пропорциональны n²",
+   "construction": "массив из 10^6 элементов, например, возрастающая последовательность от 1 до 10^6",
+   "cost": "n = 10^6, число операций в неправильном коде ~ O(n²) = 10¹², эталон — O(n log n) ≈ 2×10⁷ операций; при 10⁸ операций/сек на Python — ~100 сек против 0.2 сек",
+   "tests": 1,
+   "dups": 4,
+   "verdicts": {
+    "INVALID": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "",
+   "max_cpu": 0.0,
+   "ref_cpu_at_max": 0.0,
+   "max_input_bytes": 6888904,
+   "best_input_bytes": 0,
+   "best_seed": 0,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "input too large",
+   "bad_why": "",
+   "needs_repair": true,
+   "repair_reason": "все тесты невалидны: input too large"
+  },
+  {
+   "cls": "re",
+   "type": "RE",
+   "trigger": "n = 0",
+   "mechanism": "при n = 0 код читает вторую строку (input()), но по условию она может отсутствовать; в Python input() при EOF вызывает EOFError, что приводит к RE",
+   "construction": "вход, содержащий только строку \"0\", без второй строки",
+   "cost": "неприменимо",
+   "tests": 1,
+   "dups": 6,
+   "verdicts": {
+    "UNSURE": 1
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "",
+   "max_cpu": 0.029,
+   "ref_cpu_at_max": 0.026,
+   "max_input_bytes": 2,
+   "best_input_bytes": 2,
+   "best_seed": 1,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": "",
+   "mutated": 1
+  }
+ ],
+ "tokens": 5547
+}
