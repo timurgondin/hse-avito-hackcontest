@@ -1,5 +1,5 @@
 {
- "rounds": 1,
+ "rounds": 2,
  "memory": [
   {
    "cls": "logic",
@@ -57,7 +57,64 @@
    "bad_why": "",
    "needs_repair": false,
    "repair_reason": ""
+  },
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "массив с равными элементами, где длина ≥ 3 и элемент > 0",
+   "checker_rev": 0,
+   "mechanism": "начальный `ans` инициализируется как максимум по всем парам соседних элементов `(a[i]^a[i+1])&max(a[i],a[i+1])`, что при равных элементах даёт 0, тогда как интересность отрезка длины ≥3 может быть равна самому элементу (т.к. `x&x=x`, и XOR трёх одинаковых чисел = `x`), и неправильное решение никогда не обновляет `ans` в этом случае из-за пропуска отрезков, не включающих ровно два элемента",
+   "construction": "`n ≥ 3`, `a[i] = c` для всех `i`, где `c > 0` (например, `[5,5,5]`)",
+   "cost": "",
+   "tests": 60,
+   "dups": 140,
+   "verdicts": {
+    "OK": 60
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "1\n4\n10 10 10 10\n",
+   "max_cpu": 0.018,
+   "ref_cpu_at_max": 0.013,
+   "max_input_bytes": 28,
+   "best_input_bytes": 18,
+   "best_seed": 53,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": "",
+   "mutated": 103
+  },
+  {
+   "cls": "tle",
+   "type": "TLE",
+   "trigger": "строго возрастающий массив `a[i] = i` (или любой, где каждый элемент больше всех предыдущих)",
+   "checker_rev": 0,
+   "mechanism": "для каждого `k` выполняется цикл по `i` в диапазоне длины `O(n)` (т.к. `l[k]=0`, `r[k]=n+1`, то `lenl = k`, `lenr = n+1−k`, и один из них ≥ `n/2`), и внутри — вызов `query`, который за `O(18)` обходит trie; суммарно `O(n^2)` операций на один набор, тогда как эталон делает `O(18 * n)` из-за бинпоиска по биту и линейного прохода с trie за `O(n)` на проверку",
+   "construction": "",
+   "cost": "при `n = 2e5` — ~2e10 операций у неправильного решения против ~3.6e6 у эталона (18 * 2e5)",
+   "tests": 0,
+   "dups": 0,
+   "verdicts": {},
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "ответ аналитика обрезан: нет trigger или construction",
+   "sample_ok": "",
+   "max_cpu": 0.0,
+   "ref_cpu_at_max": 0.0,
+   "max_input_bytes": 0,
+   "best_input_bytes": 0,
+   "best_seed": 0,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": ""
   }
  ],
- "tokens": 5885
+ "tokens": 12517
 }
