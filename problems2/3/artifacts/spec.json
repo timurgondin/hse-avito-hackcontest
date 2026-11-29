@@ -1,0 +1,9 @@
+{
+ "multi": false,
+ "validator": true,
+ "gen": false,
+ "checker": false,
+ "problems": [
+  "генератор на seed 1: RE, KeyError: 1"
+ ]
+}
