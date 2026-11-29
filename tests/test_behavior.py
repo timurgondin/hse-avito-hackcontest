@@ -315,9 +315,58 @@ def test_spec_generator_tolerates_a_few_bad_seeds(cli_repo):
     gen = ("import random, sys\ns = int(sys.argv[1])\nif s in BAD: raise ValueError('empty range in randint(2, 1)')\n"
            "r = random.Random(s); n = r.randint(1, 5)\nprint(n, r.randint(1, 50))\n"
            "print(*[r.randint(1, 20) for _ in range(n)])\nprint(*[r.randint(1, 20) for _ in range(n)])\n")
-    assert check_gen(task, gen.replace("BAD", "{28}"), validator) == ([], [])
-    problems, _ = check_gen(task, gen.replace("BAD", "set(range(1, 31))"), validator)
+    problems, notes, checker = check_gen(task, gen.replace("BAD", "{28}"), validator)
+    assert problems == [] and checker == [] and "seed 28" in notes[0]
+    problems, notes, _ = check_gen(task, gen.replace("BAD", "set(range(3, 31, 3))"), validator)
+    assert problems == [] and notes  # 10 плохих seed из 30: генератор годен, замечание уходит модели
+    problems, _, _ = check_gen(task, gen.replace("BAD", "set(range(1, 31))"), validator)
     assert problems and "seed 1" in problems[0]
+
+
+def test_invented_input_size_limit_is_ignored(tmp_path):
+    """Валидатор от модели ограничил вход 1 МБ, которого в условии нет: проверка размера убирается, остальные живы."""
+    from agent.judge.core import strip_size_checks, task_validator, validate_input
+
+    code = ("import sys\ndata = sys.stdin.read()\nencoded = data.encode()\n"
+            "if len(encoded) > 1024 * 1024:\n    sys.exit('input too large')\n"
+            "if len(data) == 0:\n    sys.exit('empty')\n"
+            "n = int(data.split()[0])\nif not 1 <= n <= 10**6:\n    sys.exit('N out of range')\n")
+    stripped = strip_size_checks(code)
+    assert stripped and "1024 * 1024" not in stripped and "'empty'" in stripped
+    task = tmp_path / "1"
+    (task / "artifacts").mkdir(parents=True)
+    (task / "statement.md").write_text("Лимиты: 2 секунды CPU, 256 МиБ памяти.\n\nN до 10^6.\n", encoding="utf-8")
+    (task / "artifacts" / "validator.py").write_text(code, encoding="utf-8")
+    validator = task_validator(task)
+    assert validator.name == "validator.nosize.py"
+    big = "1000000\n" + "1 " * 1_000_000 + "\n"
+    assert validate_input(big, None, validator)[0] is True
+    assert validate_input("0\n", None, validator)[0] is False
+
+
+def test_checker_repair_replaces_broken_checker(cli_repo):
+    """Checker отверг вывод эталона: ремонт принимается, только если новый принимает эталон на этих тестах."""
+    import json as _json
+    from agent.agents import spec
+    from agent.judge import Judge
+
+    task = cli_repo / "problems" / "7"
+    path = artifact_path(task, CHECKER_FILE)
+    good = path.read_text(encoding="utf-8")
+    path.write_text("def check(inp, out, ref):\n    return len(out) > 10**9\n", encoding="utf-8")
+    j = Judge(task)
+    inp = (task / "statement.md").read_text(encoding="utf-8")
+    from agent.problem import examples
+    sample = examples(inp)[0][0]
+    assert all(v.verdict == "CHECKER_ERROR" for v in j.judge(sample).values())
+    assert j.checker_failures
+    code, _ = s.invoke(spec.repair_checker, f"### checker.py\n```python\n{good}\n```", task, j.checker_failures,
+                       lambda *a, **k: None)
+    assert code and path.read_text(encoding="utf-8") == code
+    assert _json.loads(artifact_path(task, SPEC_FILE).read_text())["checker_rev"] == 1
+    j.reload_checker()
+    assert j.checker_rev == 1 and not j.checker_failures
+    assert all(v.verdict != "CHECKER_ERROR" for v in j.judge(sample).values())
 
 
 def test_writer_sees_input_format_from_example(cli_repo):
@@ -375,3 +424,14 @@ def test_verdicts_cli_respects_problems_dir(cli_repo, monkeypatch):
     assert (cli_repo / "problems" / "submission.json").read_bytes() == online
     assert (cli_repo / "final" / "4" / "found" / "4-2.in.fail").exists()
     assert json.loads((cli_repo / "final" / "submission.json").read_text())["tests"]["4-2.in"] == "rejected"
+
+
+def test_canonical_test_and_checker_layouts(tmp_path):
+    """Лишняя пустая строка в конце = «Некорректный тест» (3-4, 3-5); checker по строкам не должен ронять WA задачи."""
+    from agent.judge import canonical_test
+    from agent.judge.core import reflow
+
+    assert canonical_test("4 1\n1 5 2 3 B  \n\n\n") == "4 1\n1 5 2 3 B\n"
+    assert canonical_test("0\n") == "0\n"
+    assert reflow("YES\n2\n1 2\n", 1) == "YES\n2\n1\n2\n"
+    assert reflow("YES\n2\n1\n2\n", 2) == "YES 2 1 2\n"

@@ -1,9 +1,8 @@
 {
  "multi": false,
  "validator": true,
- "gen": false,
+ "gen": true,
  "checker": false,
- "problems": [
-  "генератор на seed 28: RE, ValueError: empty range in randint(2, 1)"
- ]
+ "problems": [],
+ "notes": []
 }

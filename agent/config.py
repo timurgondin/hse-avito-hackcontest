@@ -5,10 +5,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-ANALYST_TOKENS = 2000   # короткие структурированные гипотезы без длинного CoT; при 1400 вторая гипотеза часто обрывалась без construction/cost
+ANALYST_TOKENS = 2600   # короткие структурированные гипотезы без длинного CoT; при 1400 вторая гипотеза часто обрывалась без construction/cost
 CRITIC_TOKENS = 1200    # дополнительный, выключенный по умолчанию режим проверки
-WRITER_TOKENS = 1500    # один компактный генератор за вызов
-REPAIR_TOKENS = 1100    # только восстановление исполняемого генератора, без повторного анализа
+WRITER_TOKENS = 2500    # один генератор; при 1500 модель рассуждала в комментариях и обрезалась (12 раз за финал)
+REPAIR_TOKENS = 2000    # только восстановление исполняемого генератора, без повторного анализа
+REPAIR_VALIDATOR_CHARS = 4000  # validator.py в промпте ремонта, если тесты были недопустимы
+INVALID_SAMPLE_CHARS = 300
 ONESHOT_TOKENS = 5000
 SALVAGE_TOKENS = 650    # дозапрос «только гипотезы», если ответ неполный
 # Writer просят генератор не дольше 2 с; 5 с — запас на нагрузку от параллельных задач. Сломанный генератор
@@ -30,7 +32,7 @@ MUTATE_BASE_TIMEOUT = 4      # базовый генератор внутри о
 # часовую квоту, пока ни одна ещё не отчиталась о расходе.
 ROUND_TOKEN_RESERVE = 18_000
 SPEC_TOKEN_RESERVE = 25_000
-DEFAULT_TOTAL_BUDGET = 80_000
+DEFAULT_TOTAL_BUDGET = 500_000   # финал: 435k за 20 мин без отказов квоты
 
 
 # Артефакты и логи.
@@ -56,8 +58,12 @@ DEFAULT_TESTS = 200
 DEFAULT_TEST_TIME = 30.0
 DEFAULT_STRESS_TESTS = 3000
 DEFAULT_STRESS_TIME = 60.0
-DEFAULT_TASK_BUDGET = 60_000
-DEFAULT_PARALLEL = 3
+DEFAULT_TASK_BUDGET = 0         # без лимита на задачу: раунды идут вширь, общий бюджет делит сам
+DEFAULT_PARALLEL = 5            # задачи параллельно: раунд почти целиком ждёт ответов LLM
+# Закрытый тест: все задачи не дольше 30 минут. После DEADLINE новые раунды не начинаются; идущий раунд
+# доигрывает гипотезы до DEADLINE + ROUND_GRACE, дальше пропускает их (финал: раунд пары до 3.6 мин).
+DEFAULT_DEADLINE_MIN = 22.0
+ROUND_GRACE_MIN = 3.0
 DEFAULT_WORKERS = 0
 DEFAULT_CONFIG_WORKERS = 4
 DEFAULT_REPAIR_LIMIT = 1
@@ -78,18 +84,29 @@ GENERATOR_TEMPERATURE = 0
 SPEC_MAX_REPAIRS = 2
 SPEC_TOKENS = 6000
 SPEC_GEN_SEEDS = 30
-SPEC_MIN_UNIQUE = SPEC_GEN_SEEDS * 2 // 3
+SPEC_MIN_UNIQUE_SHARE = 2 / 3   # разных тестов среди годных seed
 # Сколько seed из SPEC_GEN_SEEDS генератору можно провалить (упал, пустой вывод, тест не прошёл валидатор или
-# уронил эталон). Без допуска один неудачный seed выкидывал генератор, и задача оставалась без стресса и мутаций;
-# плохие seed стресс и так отсеет вердиктами.
-SPEC_GEN_MAX_BAD = SPEC_GEN_SEEDS // 10
+# уронил эталон). Плохие seed стресс и так отсеет валидатором, а без генератора задача теряет стресс и мутации:
+# на финале так остались без генератора задачи 1, 3, 4 (4+ плохих seed из 30 при допуске 3). Теперь генератор
+# годен, если хотя бы треть seed даёт годный тест; остальное уходит модели как замечание.
+SPEC_GEN_MAX_BAD = SPEC_GEN_SEEDS * 2 // 3
+SPEC_GEN_MIN_GOOD = SPEC_GEN_SEEDS // 3
+SPEC_GEN_FIRST_FAIL = 6         # первые 6 seed все плохие: генератор сломан, дальше не гоняем
+SPEC_GEN_MAX_MEDIAN_BYTES = 2000  # медиана размера теста генератора; больше = замечание «тесты крупные»
+SPEC_PADDED_BYTES = 2_000_000   # пример + столько пробелов: ловит выдуманный валидатором лимит размера входа
 SPEC_CHECK_TIMEOUT = 10
+# Ремонт checker'а во время прогона: если checker отверг вывод эталона, WA задачи не засчитываются. На финале так
+# пропали WA по 4-1 и 4-2 (checker задачи 4 требовал пересечения блоков по объёму вместо касания).
+CHECKER_FAILURES_KEPT = 5
+CHECKER_MAX_REPAIRS = 2       # попыток ремонта на задачу за запуск
+CHECKER_REPAIR_TOKENS = 3000
+CHECKER_REPAIR_RESERVE = 12_000
 
 # Маршрутизация и досрочное завершение гипотезы.
 TLE_MAX_TESTS = 5
 TLE_WORKERS = 1
 TLE_TIME_FACTOR = 2
-SEARCH_MAX_TESTS = 40
+SEARCH_MAX_TESTS = 200   # генераторы гипотез теперь случайно ищут по семейству маленьких входов
 SEARCH_TIME_FACTOR = 1.5
 INVALID_STOP_TESTS = 20
 SINGLE_TEST_DUP_LIMIT = 3
@@ -131,6 +148,7 @@ class Config:
     repair_limit: int = DEFAULT_REPAIR_LIMIT  # не больше одного дополнительного LLM-вызова на раунд
     mutate: bool = True
     mutate_time: float = MUTATE_ROUND_TIME
+    hard_stop: float = 0.0  # time.time(), после которого раунд не начинает новые гипотезы (0 = нет)
 
 
 def default_cxx() -> str:

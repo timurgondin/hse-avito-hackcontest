@@ -29,8 +29,8 @@ def search_with_generator(j: Judge, code: str, name: str, label: str, broken: se
     hacks = "  ".join(f"HACK {j.n}-{x} {d['verdict']}" for x, d in r.hacked.items())
     log(f"[{j.n}] {label}: {r.tests} тестов за {r.seconds}s ({r.stop})  {hacks or 'без взломов'}")
     if r.suspect:
-        log(f"[{j.n}] checker отверг вывод эталона {r.verdicts.get('CHECKER_ERROR', 0)} раз, WA не сохраняю: "
-            f"{', '.join(f'{j.n}-{x}' for x in r.suspect)} (перегенерируй checker: --tasks {j.n} --respec)")
+        log(f"[{j.n}] checker сбоил (отверг вывод эталона), WA отложены до его ремонта: "
+            f"{', '.join(f'{j.n}-{x}' for x in r.suspect)}")
     return r
 
 

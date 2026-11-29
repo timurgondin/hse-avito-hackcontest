@@ -3,5 +3,6 @@
  "validator": true,
  "gen": true,
  "checker": true,
- "problems": []
+ "problems": [],
+ "notes": []
 }

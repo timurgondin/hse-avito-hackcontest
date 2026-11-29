@@ -8,8 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from agent.config import (BATCHES_PER_WORKER, DUP_STOP_COUNT, DUP_TEST_RATIO, FIRST_BATCH_SIZE, GEN_TIMEOUT,
-                          INVALID_STOP_TESTS, SINGLE_TEST_DUP_LIMIT, TLE_CONFIRM_RUNS)
-from agent.judge import PYTHON, TOOL_ENV, Judge, last_line, run
+                          INVALID_SAMPLE_CHARS, INVALID_STOP_TESTS, SINGLE_TEST_DUP_LIMIT, TLE_CONFIRM_RUNS)
+from agent.judge import PYTHON, TOOL_ENV, Judge, canonical_test, last_line, run
 from agent.models import Hypothesis, HypResult
 from agent.services.gen_prep import prepare_generator, repair_stdlib_imports
 
@@ -76,12 +76,13 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
         g = run([PYTHON, str(gen), str(seed)], "", GEN_TIMEOUT, env=TOOL_ENV, out_limit=generated_limit)
         if g.status != "OK" or not g.out.strip():
             return seed, None, f"{g.status}: {last_line(g.err) or 'пустой вывод'}", None
-        digest = hashlib.sha1(g.out.encode()).digest()
+        out = canonical_test(g.out)  # судим и сохраняем ровно то, что пройдёт строгий формат тест-системы
+        digest = hashlib.sha1(out.encode()).digest()
         with seen_lock:
             if digest in seen:
-                return seed, g.out, "dup", None
+                return seed, out, "dup", None
             seen.add(digest)
-        return seed, g.out, None, j.judge(g.out, ks)
+        return seed, out, None, j.judge(out, ks)
 
     seed = first_seed - 1
     last = first_seed - 1 + max_tests
@@ -155,9 +156,19 @@ def execute(j: Judge, code: str, name: str, primary: str | None, broken: set, wo
                             res.sample_ok = inp[:400]
                         if v.verdict == "INVALID" and not res.invalid_why:
                             res.invalid_why = v.why[:200]
+                            res.invalid_sample = inp[:INVALID_SAMPLE_CHARS]
                         if v.verdict == "BAD_TEST" and not res.bad_why:
                             res.bad_why = v.why[:200]
-                    if v.hack and (v.verdict != "WA" or trust_wa):
+                    if v.hack and v.verdict == "WA" and not trust_wa:
+                        # checker задачи уже сбоил: WA не засчитываем, но сохраняем. Когда оркестратор починит
+                        # checker, он перепроверит эти тесты (Agent.rejudge_suspects).
+                        with lock:
+                            if k not in broken and k not in res.suspect:
+                                (workdir / f"hack-{j.n}-{k}.in.suspect").write_bytes(inp.encode())
+                                res.suspect[k] = {"verdict": v.verdict, "seed": s, "why": v.why[:200],
+                                                  "checker_errors": 0}
+                        continue
+                    if v.hack:
                         with lock:
                             if k in broken:
                                 continue

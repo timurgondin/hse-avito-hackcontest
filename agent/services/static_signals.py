@@ -62,6 +62,43 @@ def _cpp_loop_helpers(code: str) -> list[str]:
             found.append(name)
     return found
 
+_NUMBER = re.compile(r"(?<![\w.'])\d[\d']*(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w.])")
+
+
+def _strip_comments(code: str, python: bool) -> str:
+    if python:
+        return re.sub(r"#[^\n]*", "", code)
+    return re.sub(r"//[^\n]*|/\*.*?\*/", "", code, flags=re.S)
+
+
+def _constants(code: str, python: bool) -> dict[float, str]:
+    """Числовые литералы кода: значение -> как записано. Без строк include и номеров битов."""
+    code = re.sub(r"#\s*include[^\n]*", "", _strip_comments(code, python))
+    found = {}
+    for m in _NUMBER.finditer(code):
+        text = m.group().replace("'", "")
+        try:
+            value = float(text)
+        except ValueError:
+            continue
+        found.setdefault(value, text)
+    return found
+
+
+def foreign_constants(wrong: str, correct: str, python: bool) -> list[str]:
+    """Константы неправильного решения, которых нет в эталоне: границы бинпоиска, размеры окна, eps, INF.
+
+    На финале так выглядели ошибки 2-2 (right = 2000 при ответе до ~14142), 2-4 (rb = 10001) и 5-4 (окно 7500)."""
+    mine, ref = _constants(wrong, python), _constants(correct, python)
+    out = []
+    for value, text in mine.items():
+        if value in ref:
+            continue
+        if value >= 100 or (0 < value < 1):
+            out.append(text)
+    return out[:6]
+
+
 def static_signals(wrong_src: Path, correct_src: Path) -> str:
     """Возвращает до двух общих наблюдений о программе, не создавая и не подставляя тесты."""
     wrong = wrong_src.read_text(encoding="utf-8")
@@ -114,6 +151,11 @@ def static_signals(wrong_src: Path, correct_src: Path) -> str:
         if helpers:
             signals.append(f"Helper {helpers[0]} содержит цикл и несколько раз вызывается в исходнике. "
                            "Проверь, не вызывается ли он из вложенных циклов: это потенциальный множитель TLE.")
-    return "\n".join(f"- {item}" for item in signals[:2]) or (
+    foreign = foreign_constants(wrong, correct, wrong_src.suffix == ".py")
+    if foreign:
+        signals.insert(0, f"В неправильном решении есть константы, которых нет в эталоне: {', '.join(foreign)}. "
+                          "Проверь, не меньше ли они того, что допускают ограничения (граница бинпоиска, размер "
+                          "массива, окно перебора, INF, eps): если да, построй вход, где ответ или данные за ними.")
+    return "\n".join(f"- {item}" for item in signals[:3]) or (
         "- Надёжных автоматических наблюдений не найдено; проверь семантику исходника."
     )

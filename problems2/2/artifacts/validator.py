@@ -1,57 +1,55 @@
 import sys
+import math
+
+def dist_sq(a, b):
+    return (a[0] - b[0])**2 + (a[1] - b[1])**2
 
 def validate():
-    data = sys.stdin.read()
-    # Проверка размера входа: не более 1 МБ
-    if len(data.encode()) > 1_000_000:
-        sys.exit("input too large (>1MB)")
-    
-    lines = data.strip().splitlines()
-    if not lines:
+    data = sys.stdin.read().strip().splitlines()
+    if not data:
         sys.exit("empty input")
     
-    # Первая строка — N
+    # Parse N
     try:
-        n_line = lines[0].strip()
-        if not n_line:
-            sys.exit("first line empty")
-        N = int(n_line)
-    except (ValueError, IndexError):
+        n = int(data[0].strip())
+    except:
         sys.exit("first line must be integer N")
     
-    # Проверка N по условию: 3 ≤ N ≤ 1200
-    if not (3 <= N <= 1200):
+    if not (3 <= n <= 1200):
         sys.exit("N must be between 3 and 1200 inclusive")
     
-    # Далее N строк с координатами
-    if len(lines) < N + 1:
-        sys.exit(f"expected {N+1} lines, got {len(lines)}")
-    
+    # Parse points
     points = []
-    for i in range(1, N + 1):
-        line = lines[i].strip()
+    for i in range(1, n + 1):
+        if i >= len(data):
+            sys.exit(f"expected {n} points, got {i-1}")
+        line = data[i].strip()
         if not line:
-            sys.exit(f"line {i+1} is empty")
+            sys.exit(f"empty line {i+1}")
         parts = line.split()
         if len(parts) != 2:
             sys.exit(f"line {i+1}: expected 2 integers, got {len(parts)}")
         try:
             x = int(parts[0])
             y = int(parts[1])
-        except ValueError:
+        except:
             sys.exit(f"line {i+1}: non-integer coordinates")
-        # Координаты по модулю ≤ 10^4
-        if abs(x) > 10_000 or abs(y) > 10_000:
-            sys.exit(f"line {i+1}: coordinates out of range (|coord| <= 10^4)")
+        if abs(x) > 10**4 or abs(y) > 10**4:
+            sys.exit(f"line {i+1}: coordinate magnitude > 1e4")
         points.append((x, y))
     
-    # Проверка: все точки различны
-    if len(set(points)) != N:
-        sys.exit("points must be distinct")
+    # Check distinctness
+    for i in range(n):
+        for j in range(i+1, n):
+            if points[i] == points[j]:
+                sys.exit(f"duplicate point at index {i} and {j}")
     
-    # Проверка: нет лишних строк
-    if len(lines) > N + 1:
-        sys.exit(f"extra lines after coordinates: {len(lines) - (N+1)}")
+    # No more lines
+    if len(data) > n + 1:
+        sys.exit(f"extra lines after {n+1}")
+    
+    # Now validate output (if any) — but validator reads only input!
+    # So nothing more to check here.
 
 if __name__ == "__main__":
     validate()

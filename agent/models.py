@@ -36,6 +36,7 @@ class HypResult:
     tle_confirmed: int = 0
     analysis_error: str = ""
     invalid_why: str = ""
+    invalid_sample: str = ""                       # начало первого недопустимого теста: ремонт видит, что не так
     bad_why: str = ""
     needs_repair: bool = False
     repair_reason: str = ""

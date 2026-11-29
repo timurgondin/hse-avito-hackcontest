@@ -50,7 +50,7 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         rd = asdict(r)
         results.append(rd)
         memory.append({
-            "cls": rd["cls"], "type": rd["type"], "trigger": rd["trigger"],
+            "cls": rd["cls"], "type": rd["type"], "trigger": rd["trigger"], "checker_rev": j.checker_rev,
             "mechanism": h.mechanism, "construction": h.construction, "cost": h.cost,
             **{key: rd[key] for key in ("tests", "dups", "verdicts", "gen_errors", "gen_error",
                                         "analysis_error", "sample_ok",
@@ -97,12 +97,14 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         report(h, m, " mutate")
 
     for h in hyps:
+        if cfg.hard_stop and time.time() > cfg.hard_stop:
+            log(f"{base}  гипотеза {h.idx}: пропускаю, время запуска на исходе")
+            break
         repaired_first = False
         if not cfg.oneshot:
             if not complete_hypothesis(h):
                 r = HypResult(h.idx, h.cls, h.type, h.trigger,
-                              analysis_error="не заполнены trigger/mechanism/construction"
-                                             + ("/cost" if h.type == "TLE" else ""),
+                              analysis_error="ответ аналитика обрезан: нет trigger или construction",
                               stop="неполная гипотеза")
                 remember(h, r)
                 report(h, r)
@@ -138,7 +140,8 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         search_around(h, r, f"r{rnd}-h{h.idx}")
         if k in broken:
             break
-        if cfg.repair and repairs_used < cfg.repair_limit and r.needs_repair:
+        if (cfg.repair and repairs_used < cfg.repair_limit and r.needs_repair
+                and not (cfg.hard_stop and time.time() > cfg.hard_stop)):
             repaired = repair(h, r)
             if repaired:
                 h.code = repaired

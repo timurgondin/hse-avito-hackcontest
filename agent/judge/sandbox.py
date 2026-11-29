@@ -202,3 +202,14 @@ def last_line(s: str) -> str:
 
 def same_tokens(out: str, ref: str) -> bool:
     return out.split() == ref.split()
+
+
+def canonical_test(inp: str) -> str:
+    """Тест в каноническом виде: без пробелов в конце строк и без пустых строк в конце, ровно один перевод строки.
+
+    Тест-система проверяет формат строго: 3-4 и 3-5 финала с лишней пустой строкой в конце получили «Некорректный
+    тест», а такие же тесты 3-1..3-3 с одним переводом строки были засчитаны."""
+    lines = [line.rstrip(" \t\r") for line in inp.replace("\r\n", "\n").split("\n")]
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines) + "\n" if lines else ""

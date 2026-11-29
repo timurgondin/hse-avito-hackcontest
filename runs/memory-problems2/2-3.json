@@ -1,0 +1,35 @@
+{
+ "rounds": 1,
+ "memory": [
+  {
+   "cls": "logic",
+   "type": "WA",
+   "trigger": "n = 3, вышки в вершинах равностороннего треугольника со стороной 2",
+   "checker_rev": 0,
+   "mechanism": "в `dfs` проверка конфликта (`if (i != id && used[i] == used[id] && get_dist(id, i) < mid)`) выполняется *после* окраски текущей вершины, но до обработки всех соседей; это приводит к ложному срабатыванию при обработке уже окрашенного соседа того же цвета, даже если граф bipartite и корректно раскрашиваем",
+   "construction": "точки (0,0), (2,0), (1, sqrt(3)) — при R=1 расстояния между всеми парами =2, условие `dist < 2*mid = 2` ложно, граф пустой, но при R чуть больше 1 (например mid=1.0000001) граф полный, и `dfs` ошибочно помечает f=0 из-за сравнения `used[i] == used[id]` для уже окрашенного соседа, хотя bipartite-раскраска возможна",
+   "cost": "",
+   "tests": 3,
+   "dups": 0,
+   "verdicts": {
+    "WA": 3
+   },
+   "gen_errors": 0,
+   "gen_error": "",
+   "analysis_error": "",
+   "sample_ok": "",
+   "max_cpu": 0.017,
+   "ref_cpu_at_max": 0.015,
+   "max_input_bytes": 25,
+   "best_input_bytes": 25,
+   "best_seed": 3,
+   "tle_checks": 0,
+   "tle_confirmed": 0,
+   "invalid_why": "",
+   "bad_why": "",
+   "needs_repair": false,
+   "repair_reason": ""
+  }
+ ],
+ "tokens": 6416
+}

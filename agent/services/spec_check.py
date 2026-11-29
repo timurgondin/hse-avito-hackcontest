@@ -5,9 +5,14 @@ import importlib.util
 import tempfile
 from pathlib import Path
 
-from agent.config import SPEC_CHECK_TIMEOUT, SPEC_GEN_MAX_BAD, SPEC_GEN_SEEDS, SPEC_MIN_UNIQUE
+from agent.config import (SPEC_CHECK_TIMEOUT, SPEC_GEN_FIRST_FAIL, SPEC_GEN_MAX_BAD, SPEC_GEN_MAX_MEDIAN_BYTES,
+                          SPEC_GEN_MIN_GOOD, SPEC_GEN_SEEDS, SPEC_MIN_UNIQUE_SHARE, SPEC_PADDED_BYTES)
 from agent.judge import PYTHON, TOOL_ENV, command, last_line, run, same_tokens
-from agent.problem import examples, source, statement
+from agent.problem import examples, input_limit, source, statement
+
+
+# Замечание, а не отказ: судья всё равно убирает выдуманный лимит размера (judge.core.strip_size_checks).
+PADDED_PROBLEM = "Валидатор отклонил пример 1 из условия, к последней строке которого добавлены пробелы"
 
 
 def _load_check(code: str):
@@ -22,12 +27,19 @@ def _load_check(code: str):
         Path(f.name).unlink(missing_ok=True)
 
 def check_gen(task: Path, gcode: str | None, vcode: str | None,
-              ccode: str | None = None) -> tuple[list[str], list[str]]:
-    """(проблемы генератора, проблемы checker'а на тестах генератора)."""
+              ccode: str | None = None) -> tuple[list[str], list[str], list[str]]:
+    """(проблемы генератора, мелкие замечания к генератору, проблемы checker'а на тестах генератора).
+
+    Генератор с проблемой непригоден. С замечаниями (часть seed плохая, тесты крупные) он годен: плохие seed стресс
+    отсеет валидатором, а без генератора задача теряет стресс и мутации целиком (финал: задачи 1, 3, 4 из-за 4+
+    плохих seed из 30). Замечания уходят модели на починку, пока есть попытки.
+    """
     if gcode is None:
-        return ["нет блока ```python gen"], []
+        return ["нет блока ```python gen"], [], []
     gp: list[str] = []
+    soft: list[str] = []
     cp: list[str] = []
+    sizes: list[int] = []
     check = None
     if ccode:
         try:
@@ -44,6 +56,8 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None,
         bad: list[str] = []  # проблемы отдельных seed; до SPEC_GEN_MAX_BAD штук генератор всё равно годен
         for seed in range(1, SPEC_GEN_SEEDS + 1):
             if len(bad) > SPEC_GEN_MAX_BAD:
+                break
+            if len(bad) == seed - 1 and seed > SPEC_GEN_FIRST_FAIL:  # первые seed все плохие: дальше то же
                 break
             r = run([PYTHON, g.name, str(seed)], "", SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
             if r.status != "OK" or not r.out.strip():
@@ -62,6 +76,7 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None,
                            f"```\n{r.out[:600]}```")
                 continue
             outs.add(r.out)
+            sizes.append(len(r.out.encode()))
             if check is not None and not cp:
                 try:
                     ok = bool(check(r.out, ref.out, ref.out))
@@ -73,16 +88,26 @@ def check_gen(task: Path, gcode: str | None, vcode: str | None,
                 if not ok:
                     cp.append(f"checker отверг вывод правильного решения на тесте генератора (seed {seed}){ref_err}. "
                               f"Тест:\n```\n{r.out[:600]}```\nВывод правильного решения:\n```\n{ref.out[:600]}```")
-        if len(bad) > SPEC_GEN_MAX_BAD:
-            gp.append(bad[0])
-        if not gp and len(outs) < SPEC_MIN_UNIQUE:
-            gp.append(f"генератор почти не меняется: {len(outs)} разных тестов на {SPEC_GEN_SEEDS} seed. "
+        good = len(sizes)
+        if len(bad) > SPEC_GEN_MAX_BAD or good < SPEC_GEN_MIN_GOOD:
+            gp.append(f"годный тест только в {good} из {good + len(bad)} проверенных seed. Пример: {bad[0]}"
+                      if bad else f"годный тест только в {good} seed")
+        elif bad:
+            soft.append(f"{len(bad)} из {good + len(bad)} seed дают негодный тест. Пример: {bad[0]}")
+        if not gp and len(outs) < SPEC_MIN_UNIQUE_SHARE * good:
+            gp.append(f"генератор почти не меняется: {len(outs)} разных тестов на {good} годных seed. "
                       "Генерируй параметры "
                       f"случайно, а не выбирай тест из фиксированного списка")
+        if not gp and sizes:
+            median = sorted(sizes)[len(sizes) // 2]
+            if median > SPEC_GEN_MAX_MEDIAN_BYTES:
+                soft.append(f"тесты крупные: медиана {median} байт. Стресс сравнивает тысячи тестов, а ошибки чаще "
+                            "видны на маленьких: в большинстве seed делай размеры 1..8 (иногда до 30), "
+                            "значения бери и малые, и граничные")
     finally:
         Path(g.name).unlink(missing_ok=True)
         Path(v.name).unlink(missing_ok=True)
-    return gp, cp
+    return gp, soft, cp
 
 def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | None) -> tuple[list[str], list[str]]:
     """(проблемы валидатора, проблемы checker'а)."""
@@ -105,6 +130,19 @@ def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | No
             r = run([PYTHON, f.name], "", SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
             if r.status == "OK":
                 vp.append("Валидатор принял пустой тест, значит он почти ничего не проверяет")
+            if exs and input_limit(task) is None:
+                # Модель любит ограничивать размер входа 1 МБ, которого в условии нет: тогда любой максимальный
+                # тест (TLE) становится INVALID. Пример с хвостом пробелов в 2 МБ такой лимит сразу выдаёт.
+                inp = exs[0][0]
+                padded = inp.rstrip("\n") + " " * SPEC_PADDED_BYTES + "\n"
+                plain_ok = run([PYTHON, f.name], inp, SPEC_CHECK_TIMEOUT, env=TOOL_ENV).status == "OK"
+                r = run([PYTHON, f.name], padded, SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
+                if plain_ok and r.status != "OK":
+                    why = "таймаут" if r.status == "TLE" else last_line(r.err or r.out) or f"код {r.code}"
+                    vp.append(f"{PADDED_PROBLEM} "
+                              f"(всего ~{SPEC_PADDED_BYTES // 10**6} МБ). Причина: {why}. В условии НЕТ лимита на "
+                              "размер входа, а пробелы в конце строк допустимы: убери проверку размера входа "
+                              "(максимальный тест занимает мегабайты) и не отклоняй хвостовые пробелы")
         finally:
             Path(f.name).unlink(missing_ok=True)
 

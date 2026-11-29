@@ -1,9 +1,17 @@
 {
  "multi": false,
- "validator": true,
+ "validator": false,
  "gen": false,
  "checker": false,
  "problems": [
-  "генератор на seed 1: RE, KeyError: 1"
+  "Валидатор отклонил пример 1 из условия, хотя он заведомо корректен:\n```\n5 1\n1 2 2 4 B\n2 0 null 3 R\n3 1 null null B\n4 3 null 5 R\n5 4 null null B\n```\nПричина: root must be integer",
+  "Валидатор отклонил пример 2 из условия, хотя он заведомо корректен:\n```\n5 1\n1 3 2 4 B\n2 1 null 3 R\n3 2 null null B\n4 4 null 5 B\n5 5 null null B\n```\nПричина: root must be integer",
+  "Валидатор отклонил пример 3 из условия, хотя он заведомо корректен:\n```\n3 1\n1 2 2 3 B\n2 3 null null R\n3 1 null null R\n```\nПричина: root must be integer",
+  "Валидатор отклонил пример 4 из условия, хотя он заведомо корректен:\n```\n7 7\n7 4 6 5 B\n6 2 4 3 R\n5 6 2 1 R\n4 1 null null B\n3 3 null null B\n2 5 null null B\n1 7 null null B\n```\nПричина: root must be integer",
+  "Валидатор отклонил пример 5 из условия, хотя он заведомо корректен:\n```\n1 1\n1 1 null null R\n```\nПричина: root must be integer",
+  "генератор почти не меняется: 17 разных тестов на 29 годных seed. Генерируй параметры случайно, а не выбирай тест из фиксированного списка"
+ ],
+ "notes": [
+  "1 из 30 seed дают негодный тест. Пример: генератор на seed 23: RE, ValueError: Sample larger than population or is negative"
  ]
 }

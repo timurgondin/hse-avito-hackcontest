@@ -19,6 +19,7 @@ REASONING_NONE = load("reasoning_none")
 WRITER = load("writer")
 HYPOTHESIS_CRITIC = load("critic")
 GENERATOR_REPAIR = load("generator_repair")
+CHECKER_REPAIR = load("checker_repair")
 ONESHOT = load("oneshot")
 
 GENERATOR_ADVICE = {key: load(f"advice/{key}") for key in ("tle", "logic", "hash", "re")}

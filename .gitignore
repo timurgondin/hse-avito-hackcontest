@@ -5,3 +5,5 @@ runs/memory/
 *.zip
 build/
 runs/**/hack-*.in*
+validator.nosize.py
+gen.rejected.py

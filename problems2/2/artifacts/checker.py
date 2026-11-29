@@ -1,69 +1,63 @@
 import math
 
 def check(inp: str, out: str, ref: str) -> bool:
-    try:
-        inp_lines = inp.strip().splitlines()
-        out_lines = out.strip().splitlines()
-        ref_lines = ref.strip().splitlines()
-        
-        # Вход: первая строка — N
-        N = int(inp_lines[0])
-        points = []
-        for i in range(1, N + 1):
-            x, y = map(int, inp_lines[i].split())
-            points.append((x, y))
-        
-        # Выход: первая строка — R, вторая — раскраска (N чисел)
-        if len(out_lines) < 2:
-            return False
-        
-        try:
-            R = float(out_lines[0])
-        except ValueError:
-            return False
-        
-        try:
-            colors = list(map(int, out_lines[1].split()))
-        except ValueError:
-            return False
-        
-        if len(colors) != N:
-            return False
-        
-        for c in colors:
-            if c not in (1, 2):
-                return False
-        
-        # Проверка: для каждой пары вышек одной частоты расстояние >= 2R - 2e-6
-        eps = 2e-6
-        for i in range(N):
-            for j in range(i + 1, N):
-                if colors[i] == colors[j]:
-                    dx = points[i][0] - points[j][0]
-                    dy = points[i][1] - points[j][1]
-                    d = math.hypot(dx, dy)
-                    if d < 2 * R - eps - 1e-12:  # небольшой запас для float
-                        return False
-        
-        # Проверка оптимальности: R не меньше, чем в ref (если ref оптимален)
-        try:
-            ref_R = float(ref_lines[0])
-        except (ValueError, IndexError):
-            # Если ref невалиден — считаем, что ref не оптимален, но out может быть оптимален
-            # Однако по условию ref — правильное решение, так что ref_R должен быть числом
-            return False
-        
-        # R в out должно быть не меньше, чем ref_R (с допуском на погрешность)
-        # Но: ref_R — оптимальное значение, и out.R должно быть в [ref_R - 1e-6, ref_R + 1e-6]
-        # Однако: если out.R > ref_R + 1e-6, то либо ref не оптимален, либо out неверен.
-        # Но по условию ref — правильный вывод, значит ref_R — оптимальное R*.
-        # Поэтому out.R должно быть ≥ R* - 1e-6, иначе неоптимально.
-        # Однако: условие требует **максимальную** мощность, и проверка раскраски допускает R, чуть меньше R*.
-        # Но: если out.R < R* - 1e-6, то это неоптимально (можно увеличить R).
-        # Поэтому: out.R должно быть ≥ R* - 1e-6.
-        if R < ref_R - 1e-6 - 1e-12:
-            return False
-        
-        return True
-    except Exception:
+    # Parse input
+    lines = inp.strip().splitlines()
+    n = int(lines[0])
+    points = []
+    for i in range(1, n + 1):
+        x, y = map(int, lines[i].split())
+        points.append((x, y))
+    
+    # Parse output: first line R, second line colors
+    out_lines = out.strip().splitlines()
+    if len(out_lines) < 2:
         return False
+    try:
+        R = float(out_lines[0])
+    except:
+        return False
+    try:
+        colors = list(map(int, out_lines[1].split()))
+    except:
+        return False
+    
+    if len(colors) != n:
+        return False
+    if any(c not in (1, 2) for c in colors):
+        return False
+    
+    # Parse ref: first line R_ref, second line colors_ref
+    ref_lines = ref.strip().splitlines()
+    if len(ref_lines) < 2:
+        return False
+    try:
+        R_ref = float(ref_lines[0])
+    except:
+        return False
+    try:
+        colors_ref = list(map(int, ref_lines[1].split()))
+    except:
+        return False
+    
+    if len(colors_ref) != n:
+        return False
+    if any(c not in (1, 2) for c in colors_ref):
+        return False
+    
+    # Check R is optimal: |R - R_ref| <= 1e-6 (within tolerance)
+    if abs(R - R_ref) > 1e-6:
+        return False
+    
+    # Check coloring validity for output: for each color group, all pairwise distances >= 2R - 2e-6
+    eps = 2e-6
+    for c in (1, 2):
+        group = [i for i in range(n) if colors[i] == c]
+        for i in range(len(group)):
+            for j in range(i + 1, len(group)):
+                d = math.sqrt((points[group[i]][0] - points[group[j]][0])**2 +
+                              (points[group[i]][1] - points[group[j]][1])**2)
+                if d < 2 * R - eps:
+                    return False
+    
+    return True

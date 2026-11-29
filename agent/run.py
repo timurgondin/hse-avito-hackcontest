@@ -39,6 +39,9 @@ class Agent:
                           save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
                           critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit,
                           mutate=not a.no_mutate)
+        self.t0 = time.time()
+        if a.deadline:
+            self.cfg.hard_stop = self.t0 + (a.deadline + config.ROUND_GRACE_MIN) * 60
         self.submission = manifest.CandidateManifest(a.problems)
         self.rundir = config.RUNS_DIR / f"agent-{time.strftime('%Y%m%d-%H%M%S')}"
         self.rundir.mkdir(parents=True)
@@ -55,6 +58,8 @@ class Agent:
         self.status: dict[tuple[str, str], str] = {}
         self.stats: dict[str, list[int]] = {}  # класс гипотезы -> [проверено, взломало цель]
         self.checker_errors: dict[str, int] = {}  # задача -> сколько раз checker отверг вывод эталона
+        self.checker_repairs: dict[str, int] = {}  # задача -> попыток ремонта checker'а в этом запуске
+        self.checker_fixed: set[str] = set()
         self.submitter = (Submitter(config.submit_command(), a.problems, self.rundir, self.log, tasks=a.tasks)
                           if a.submit else None)
         self.memory_dir = config.memory_dir(a.problems)
@@ -119,11 +124,71 @@ class Agent:
                 j, broken, self.rundir / f"{n}-stress", tests=a.stress_tests, time_budget=a.stress_time,
                 workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
                 force_save=self.overwrite_found[n], targets=targets, first_seed=first, log=self.log))
+        self.maybe_fix_checker(n)
         if not a.no_mutate:
             self.free_phase(n, "mutate", lambda first: mutate(
                 j, broken, self.rundir / f"{n}-mutate", tests=config.MUTATE_TESTS, time_budget=a.mutate_time,
                 workers=a.workers, save=not a.no_save, trust_wa=self.trust_wa[n],
                 force_save=self.overwrite_found[n], targets=targets, first_seed=first, log=self.log))
+        self.maybe_fix_checker(n)
+
+    def maybe_fix_checker(self, n: str) -> None:
+        """Checker отверг вывод эталона: просим модель его починить, затем перепроверяем отложенные WA."""
+        j = self.judges.get(n)
+        if (not j or not j.check or not j.checker_failures or self.stop.is_set() or self.late() or not self.a.rounds
+                or self.checker_repairs.get(n, 0) >= config.CHECKER_MAX_REPAIRS):
+            return
+        if not self.token_budget.reserve(config.CHECKER_REPAIR_RESERVE):
+            return
+        self.checker_repairs[n] = self.checker_repairs.get(n, 0) + 1
+        try:
+            code, used = spec.repair_checker(j.task, list(j.checker_failures), log=self.log)
+        except llm.QuotaError as e:
+            self.token_budget.settle(config.CHECKER_REPAIR_RESERVE, 0)
+            self.log(f"[{n}] квота исчерпана на ремонте checker'а: {e}")
+            self.stop.set()
+            return
+        except Exception as e:  # noqa: BLE001
+            self.token_budget.settle(config.CHECKER_REPAIR_RESERVE, 0)
+            self.log(f"[{n}] ремонт checker'а упал: {type(e).__name__}: {e}")
+            return
+        self.token_budget.settle(config.CHECKER_REPAIR_RESERVE, used)
+        self.tokens[n] = self.tokens.get(n, 0) + used
+        self.log.event(kind="checker_repair", task=n, ok=bool(code), tokens=used, cases=len(j.checker_failures))
+        if not code:
+            self.log(f"[{n}] checker починить не вышло: WA этой задачи по-прежнему не засчитываются")
+            return
+        j.reload_checker()
+        self.trust_wa[n] = True
+        self.checker_fixed.add(n)
+        self.log(f"[{n}] checker исправлен (версия {j.checker_rev}): WA снова засчитываются, перепроверяю отложенные")
+        self.rejudge_suspects(n)
+
+    def rejudge_suspects(self, n: str) -> None:
+        """Тесты с WA, которые не засчитали из-за сбоившего checker'а, перепроверяем новым checker'ом."""
+        j, before = self.judges[n], set(self.broken[n])
+        how: dict[str, str] = {}
+        for f in sorted(self.rundir.glob(f"{n}-*/hack-{n}-*.in.suspect")):
+            k = f.name[len(f"hack-{n}-"):-len(".in.suspect")]
+            if k not in j.wrong or k in self.broken[n] or not self.wanted(n, k):
+                continue
+            inp = f.read_bytes().decode()
+            v = j.judge(inp, [k])[k]
+            if not v.hack:
+                continue
+            self.broken[n].add(k)
+            how[k] = v.verdict
+            saved = j.save(k, inp, force=k in self.overwrite_found.get(n, set())) if not self.a.no_save else None
+            hacked = {k: {"verdict": v.verdict, "why": v.why[:200], "saved": str(saved) if saved else None,
+                          "valid": v.valid}}
+            self.submission.record_hacks(n, hacked)
+            self.log(f"[{n}] отложенный тест {f.parent.name}/{f.name}: HACK {n}-{k} {v.verdict}")
+        if how:
+            self.mark(n, before, None, how)
+
+    def late(self) -> bool:
+        """Время запуска на исходе: новые LLM-раунды не начинаем (лимит закрытого теста 30 минут на все задачи)."""
+        return bool(self.a.deadline) and time.time() - self.t0 > self.a.deadline * 60
 
     def free_phase(self, n: str, kind: str, search) -> None:
         """Учёт бесплатной фазы (стресс, мутации): seed между запусками, checker, лог, манифест, статусы."""
@@ -142,11 +207,16 @@ class Agent:
     # ---------- раунды
     def attack_task(self, n: str, rnd: int) -> None:
         j, a = self.judges[n], self.a
+        self.maybe_fix_checker(n)
         for k in j.wrong:
             if not self.wanted(n, k):
                 continue
             if self.stop.is_set():
                 return
+            if self.late() and k not in self.broken[n]:
+                self.status[(n, k)] = f"{self.status[(n, k)]}⏱" if self.status.get((n, k)) else "время"
+                continue
+            self.maybe_fix_checker(n)
             if k in self.broken[n]:
                 continue
             pair = (n, k)
@@ -163,13 +233,14 @@ class Agent:
                 continue
             if done >= rnd:  # этот раунд уже сделан в прошлом запуске
                 continue
-            if self.tokens[n] >= a.budget:
+            if a.budget and self.tokens[n] >= a.budget:
                 self.status[(n, k)] = "бюджет"
                 continue
             before = set(self.broken[n])
             memory = mem.get("memory", [])
-            if any(item.get("verdicts", {}).get("CHECKER_ERROR", 0) for item in memory):
-                self.trust_wa[n] = False
+            if any(item.get("verdicts", {}).get("CHECKER_ERROR", 0) and item.get("checker_rev", 0) == j.checker_rev
+                   for item in memory):
+                self.trust_wa[n] = False  # этот же checker уже сбоил в прошлых раундах
             if not self.token_budget.reserve(a.round_reserve):
                 self.status[(n, k)] = "общий бюджет"
                 self.log.event(kind="global_budget", task=n, k=k, phase="round")
@@ -224,7 +295,7 @@ class Agent:
 
     def run(self) -> int:
         a = self.a
-        t0 = time.time()
+        t0 = self.t0
         self.log.event(kind="config", **{k: (str(v) if isinstance(v, Path) else sorted(v) if isinstance(v, set) else v)
                                      for k, v in vars(a).items()})
         tasks = task_dirs(a.problems, a.tasks)
@@ -234,10 +305,16 @@ class Agent:
             for rnd in range(1, a.rounds + 1):
                 if self.stop.is_set():
                     break
+                if self.late():
+                    self.log(f"Прошло {a.deadline:g} мин (--deadline): новые раунды не начинаю")
+                    break
                 list(ex.map(lambda n: self.attack_task(n, rnd), list(self.judges)))
                 self.table(f"после раунда {rnd}")
         self.log(f"Классы гипотез [проверено, взломало цель]: {self.stats}")
         for n, c in sorted(self.checker_errors.items()):
+            if n in self.checker_fixed and not self.judges[n].checker_failures:
+                self.log(f"[{n}] checker отвергал вывод правильного решения ({c} раз) и был исправлен во время прогона")
+                continue
             self.log(f"ВНИМАНИЕ [{n}]: checker {c} раз отверг вывод правильного решения, он ошибается. WA этой задачи "
                      f"проверь вердиктом системы; стоит перегенерировать: --tasks {n} --respec")
         self.log(f"Время {round((time.time() - t0) / 60, 1)} мин. Лог: {self.rundir}/{config.RUN_LOG}. "
@@ -271,14 +348,18 @@ def main(argv=None, *, prog=None) -> int:
     ap.add_argument("--time", type=float, default=config.DEFAULT_TEST_TIME, help="секунд на гипотезу")
     ap.add_argument("--stress-tests", type=int, default=config.DEFAULT_STRESS_TESTS)
     ap.add_argument("--stress-time", type=float, default=config.DEFAULT_STRESS_TIME, help="секунд стресса на задачу")
-    ap.add_argument("--budget", type=int, default=config.DEFAULT_TASK_BUDGET, help="токенов на задачу за запуск")
+    ap.add_argument("--budget", type=int, default=config.DEFAULT_TASK_BUDGET,
+                    help="токенов на задачу за запуск (0 = без лимита на задачу, только общий)")
     ap.add_argument("--total-budget", type=int, default=config.DEFAULT_TOTAL_BUDGET,
-                    help="общий токенный бюджет текущего запуска (0 = без ограничения; по умолчанию 80 000)")
+                    help="общий токенный бюджет текущего запуска (0 = без ограничения; по умолчанию 500 000)")
     ap.add_argument("--round-reserve", type=int, default=config.ROUND_TOKEN_RESERVE,
                     help="консервативный резерв токенов на один LLM-раунд")
     ap.add_argument("--spec-reserve", type=int, default=config.SPEC_TOKEN_RESERVE,
                     help="консервативный резерв токенов на одну некэшированную Spec-фазу")
     ap.add_argument("--parallel", type=int, default=config.DEFAULT_PARALLEL, help="задач одновременно")
+    ap.add_argument("--deadline", type=float, default=config.DEFAULT_DEADLINE_MIN,
+                    help="минут от старта, после которых новые LLM-раунды не начинаются (0 = без ограничения); "
+                         "уже идущие раунды доигрываются, обычно за 1–3 минуты")
     ap.add_argument("-j", "--workers", type=int, default=config.DEFAULT_WORKERS,
                     help="потоков на прогон тестов (0 = ядра / число задач)")
     ap.add_argument("--no-stress", action="store_true")

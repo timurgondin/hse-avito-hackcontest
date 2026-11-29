@@ -19,7 +19,7 @@ from pathlib import Path
 
 from agent.config import PROBLEMS_DIR, SUBMISSION_ARCHIVE
 from agent.services import manifest
-from agent.judge import task_validator, validate_input
+from agent.judge import canonical_test, task_validator, validate_input
 from agent.problem import all_found, input_limit
 
 
@@ -71,9 +71,14 @@ def collect(problems: Path, tasks: list[str] | None = None, accepted_only: bool 
 
 
 def write_zip(out: Path, files: list[Path]) -> None:
+    """В архив идёт канонический текст теста: лишняя пустая строка в конце = «Некорректный тест» (3-4, 3-5)."""
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for f in files:
-            z.write(f, arcname=f.name)
+            raw = f.read_bytes().decode("utf-8", "replace")
+            fixed = canonical_test(raw)
+            if fixed != raw:
+                print(f"{f.name}: убрал пробелы/пустые строки в конце")
+            z.writestr(f.name, fixed)
 
 
 def main(argv: list[str] | None = None) -> int:

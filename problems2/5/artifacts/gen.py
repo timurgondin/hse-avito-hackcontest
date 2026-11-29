@@ -6,47 +6,48 @@ def main():
         print("Usage: python gen.py <seed>", file=sys.stderr)
         sys.exit(1)
     random.seed(int(sys.argv[1]))
-
+    
     # Генерируем один тест
-    t = random.randint(1, 10)
-
-    out_lines = [str(t)]
-
-    # Ограничим суммарную длину массивов для маленьких тестов
-    max_total_n = 200
-    remaining = max_total_n
-
+    t = random.randint(1, 5)  # малое число тестов
+    
+    print(t)
+    total_n = 0
+    max_total_n = 200000  # не превышаем лимит, но для малых тестов берем << 2e5
+    
     for _ in range(t):
-        # Гарантируем n >= 2 и n <= remaining
-        n_min = 2
-        n_max = max(n_min, remaining - (t - _ - 1) * n_min)  # оставляем по 2 на каждый оставшийся тест
-        if n_max < n_min:
-            n_max = n_min
-        n = random.randint(n_min, n_max)
-        remaining -= n
-
-        out_lines.append(str(n))
-
+        # Генерируем n: от 2 до min(30, remaining)
+        remaining = max_total_n - total_n
+        n = random.randint(2, min(30, remaining))
+        total_n += n
+        
+        print(n)
+        
         # Генерируем массив
-        if random.random() < 0.15:
-            # Все элементы равны
-            x = random.randint(0, (1 << 18) - 1)
-            arr = [x] * n
-        elif random.random() < 0.15:
-            # Монотонный массив
-            start = random.randint(0, (1 << 17))
-            step = random.choice([-1, 1]) * random.randint(1, 100)
-            arr = [start + i * step for i in range(n)]
-            arr = [max(0, min((1 << 18) - 1, x)) for x in arr]
-        elif random.random() < 0.15:
-            # Много нулей
-            arr = [0 if random.random() < 0.5 else random.randint(1, (1 << 18) - 1) for _ in range(n)]
+        # С вероятностью 0.5 — нетривиальный случай (максимум достигается)
+        if random.random() < 0.5:
+            # Строим нетривиальный отрезок: например, [x, y] где x & m != 0 и XOR не 0
+            # Пример: [1, 7] -> m=7, (1&7)=1, (7&7)=7, 1^7=6
+            base = random.randint(1, (1 << 18) - 1)
+            # Сделаем отрезок длины 2: [base, base | ((1<<k)-1)] для малого k
+            k = random.randint(1, 6)
+            mask = (1 << k) - 1
+            a = base & mask
+            b = base | mask
+            arr = [a, b]
+            # Добавим случайные элементы в начало/конец, чтобы n > 2
+            for _ in range(n - 2):
+                arr.append(random.randint(0, (1 << 18) - 1))
+            random.shuffle(arr)
         else:
-            arr = [random.randint(0, (1 << 18) - 1) for _ in range(n)]
-
-        out_lines.append(' '.join(map(str, arr)))
-
-    print('\n'.join(out_lines))
+            # Случайный массив с малыми числами (часто 0,1,2,3,7)
+            arr = [random.choice([0, 1, 2, 3, 7, 15]) for _ in range(n)]
+        
+        # Убедимся, что n элементов
+        while len(arr) < n:
+            arr.append(random.randint(0, (1 << 18) - 1))
+        arr = arr[:n]
+        
+        print(" ".join(map(str, arr)))
 
 if __name__ == "__main__":
     main()

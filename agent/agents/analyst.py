@@ -75,11 +75,12 @@ def format_memory(results: list[dict], tl: float) -> str:
     return "\n".join(lines)
 
 def complete_hypothesis(h: Hypothesis) -> bool:
-    """Нельзя тратить Writer-вызов на ответ аналитика без конструкции входа."""
-    required = (h.trigger, h.mechanism, h.construction)
-    if not all(x and not x.lower().startswith("не указан") for x in required):
-        return False
-    return h.type != "TLE" or bool(h.cost and not h.cost.lower().startswith("не указан"))
+    """Нельзя тратить Writer-вызов на ответ аналитика без конструкции входа.
+
+    Нужны trigger и construction: по ним Writer строит вход. Без mechanism и cost гипотеза всё ещё проверяема;
+    раньше их отсутствие (ответ обрезан на второй гипотезе) выкидывало 14 гипотез за прогон финала."""
+    required = (h.trigger, h.construction)
+    return all(x and not x.lower().startswith("не указан") for x in required)
 
 def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tuple[list[Hypothesis], dict, str]:
     mem = prompts.MEMORY.format(items=format_memory(memory, j.tl)) if memory else ""

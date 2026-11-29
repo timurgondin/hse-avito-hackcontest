@@ -4,7 +4,8 @@ from __future__ import annotations
 from agent import llm, prompts
 from agent.agents.analyst import format_hypothesis, format_memory
 from agent.agents.context import context, generator_context
-from agent.config import GENERATOR_TEMPERATURE, ONESHOT_TOKENS, REPAIR_TOKENS, WRITER_TOKENS, Config
+from agent.config import (GENERATOR_TEMPERATURE, ONESHOT_TOKENS, REPAIR_TOKENS, REPAIR_VALIDATOR_CHARS,
+                          WRITER_TOKENS, Config)
 from agent.judge import Judge
 from agent.models import Hypothesis, HypResult
 from agent.parsing import extract_generator_code, parse_hypotheses, strip_label
@@ -28,11 +29,16 @@ def repair_feedback(r: HypResult, j: Judge) -> str:
         f"размер самого медленного входа: {r.best_input_bytes} байт; максимум среди входов: {r.max_input_bytes} байт",
         f"подтверждённых TLE-серий: {r.tle_confirmed}; проверочных запусков: {r.tle_checks}; "
         f"validator: {r.invalid_why or 'принимал'}",
-    ))
+    )) + (f"\nначало отклонённого валидатором теста:\n```\n{r.invalid_sample}\n```" if r.invalid_sample else "")
 
 def repair_generator(j: Judge, k: str, h: Hypothesis, feedback: str, tag: str) -> tuple[str, dict, str]:
     """Один короткий повтор Writer-а для той же причины, без пересылки его многотысячестрокового мусора."""
-    prompt = prompts.GENERATOR_REPAIR.format(**generator_context(j), hypothesis=format_hypothesis(h), feedback=feedback)
+    validator = ""
+    if "валид" in feedback and j.validator is not None:  # тест отклонён: точные правила входа важнее пересказа условия
+        code = j.validator.read_text(encoding="utf-8")[:REPAIR_VALIDATOR_CHARS]
+        validator = f"\n## validator.py, который проверяет каждый тест\n```python\n{code}\n```\n"
+    prompt = prompts.GENERATOR_REPAIR.format(**generator_context(j), hypothesis=format_hypothesis(h),
+                                             feedback=feedback, validator=validator)
     text, usage = llm.ask([{"role": "user", "content": prompt}], max_tokens=REPAIR_TOKENS,
                           temperature=GENERATOR_TEMPERATURE, tag=tag)
     return extract_generator_code(text), usage, text
