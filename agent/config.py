@@ -126,7 +126,9 @@ MEMORY_LOW_TEST_COUNT = 2
 DEFAULT_TL = 2.0
 DEFAULT_ML = 256.0
 CXX_COMPAT = ["-Wno-c++11-narrowing"]
-CXXFLAGS = ["-O2", "-std=c++20"]
+# Как в тест-системе: g++ -std=c++17 -O2 -pipe -fmax-errors=3 (последний флаг влияет только на вывод ошибок,
+# а clang на macOS его не знает, поэтому не передаём).
+CXXFLAGS = ["-std=c++17", "-O2", "-pipe"]
 WRONG_TL = 1.5          # запас по времени стены для неверного решения
 CORRECT_TL = 3.0        # запас для эталона, который всё равно обязан уложиться в TL
 TLE_REF_MAX = 0.5       # для TLE нужен быстрый эталон

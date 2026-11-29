@@ -46,8 +46,9 @@ class Submitter:
         if self.last and wait > 0:
             time.sleep(wait)
         try:
-            p = subprocess.run(shlex.split(self.command.format(zip=archive.resolve())), capture_output=True,
-                               text=True, timeout=SUBMIT_TIMEOUT)
+            # {zip} подставляем после разбиения: путь с пробелами остаётся одним аргументом
+            cmd = [part.replace("{zip}", str(archive.resolve())) for part in shlex.split(self.command)]
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=SUBMIT_TIMEOUT)
             code, output = p.returncode, (p.stdout + p.stderr).strip()
         except (OSError, subprocess.TimeoutExpired) as e:
             code, output = -1, f"{type(e).__name__}: {e}"

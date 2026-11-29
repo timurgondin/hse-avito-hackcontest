@@ -7,3 +7,6 @@ build/
 runs/**/hack-*.in*
 validator.nosize.py
 gen.rejected.py
+.secrets/
+workspace/
+.DS_Store

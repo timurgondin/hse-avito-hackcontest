@@ -20,9 +20,11 @@ CXX = default_cxx()
 
 
 PYTHON = default_python()
-# Наши генераторы и валидаторы запускаем без лимита Python в 4300 цифр. Решениям окружение не меняем:
-# для них падение на длинном числе и есть возможный RE в системе.
-TOOL_ENV = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0"}
+# Окружение тест-системы: `/usr/bin/python3 -B solution.py` с PYTHONINTMAXSTRDIGITS=0 и LANG=C.UTF-8.
+# Лимита Python в 4300 цифр там нет, поэтому падение на длинном числе в системе не RE. Те же переменные
+# получают решения, генераторы и валидаторы.
+CONTEST_ENV = {**os.environ, "PYTHONINTMAXSTRDIGITS": "0", "LANG": "C.UTF-8"}
+TOOL_ENV = CONTEST_ENV
 if hasattr(sys, "set_int_max_str_digits"):  # checker работает в процессе агента
     sys.set_int_max_str_digits(0)
 BUILD = judge_build_dir()
@@ -102,7 +104,8 @@ def run(cmd: list[str], inp: str, timeout: float, *, env: dict[str, str] | None 
         fin.seek(0)
         t0 = time.perf_counter()
         # A new session prevents Ctrl-C aimed at the agent from becoming a fake RE of a child.
-        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=env, start_new_session=True)
+        p = subprocess.Popen(cmd, stdin=fin, stdout=fout, stderr=ferr, env=CONTEST_ENV if env is None else env,
+                             start_new_session=True)
         killed, delay, hwm = "", POLL_START_DELAY, None
         while True:
             pid, status, ru = os.wait4(p.pid, os.WNOHANG)
@@ -182,7 +185,7 @@ def _compile(src: Path, out: Path) -> subprocess.CompletedProcess:
 
 def command(src: Path) -> list[str]:
     if src.suffix == ".py":
-        return [PYTHON, "-c", _PYTHON_BOOTSTRAP, str(src.resolve())]
+        return [PYTHON, "-B", "-c", _PYTHON_BOOTSTRAP, str(src.resolve())]
     if src.suffix in (".cpp", ".cc", ".cxx"):
         BUILD.mkdir(exist_ok=True)
         digest = hashlib.sha1(src.read_bytes() + " ".join([CXX, *CXXFLAGS]).encode()).hexdigest()[:10]
