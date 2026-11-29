@@ -12,7 +12,7 @@ REPAIR_TOKENS = 2000    # только восстановление исполн
 REPAIR_VALIDATOR_CHARS = 4000  # validator.py в промпте ремонта, если тесты были недопустимы
 INVALID_SAMPLE_CHARS = 300
 ONESHOT_TOKENS = 5000
-SALVAGE_TOKENS = 650    # дозапрос «только гипотезы», если ответ неполный
+SALVAGE_TOKENS = 1200   # дозапрос «только гипотезы», если ответ неполный
 # Writer просят генератор не дольше 2 с; 5 с — запас на нагрузку от параллельных задач. Сломанный генератор
 # много времени не съест: execute() останавливает гипотезу после первой же ошибки генератора.
 GEN_TIMEOUT = 5.0
@@ -102,6 +102,12 @@ CHECKER_MAX_REPAIRS = 2       # попыток ремонта на задачу 
 CHECKER_REPAIR_TOKENS = 3000
 CHECKER_REPAIR_RESERVE = 12_000
 
+# Подмена констант (services/shrink.py): константа неправильного решения, которой нет в эталоне, заменяется маленьким
+# числом, и генератор задачи ищет тест, где вариант расходится с эталоном. Один раз на пару, перед первым раундом.
+SHRINK_VALUES = (2, 3, 5)
+SHRINK_SEEDS = 150
+SHRINK_TIME = 15.0
+
 # Маршрутизация и досрочное завершение гипотезы.
 TLE_MAX_TESTS = 5
 TLE_WORKERS = 1
@@ -148,6 +154,7 @@ class Config:
     repair_limit: int = DEFAULT_REPAIR_LIMIT  # не больше одного дополнительного LLM-вызова на раунд
     mutate: bool = True
     mutate_time: float = MUTATE_ROUND_TIME
+    shrink: bool = True     # подмена констант перед первым раундом пары (services/shrink.py)
     hard_stop: float = 0.0  # time.time(), после которого раунд не начинает новые гипотезы (0 = нет)
 
 

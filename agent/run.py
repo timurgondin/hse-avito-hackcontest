@@ -38,7 +38,7 @@ class Agent:
                           max_tests=a.tests, time_budget=a.time, workers=a.workers,
                           save=not a.no_save, force_save=a.retry_found, cross=not a.no_cross,
                           critic=a.critic, repair=not a.no_repair, repair_limit=a.repair_limit,
-                          mutate=not a.no_mutate)
+                          mutate=not a.no_mutate, shrink=not a.no_shrink)
         self.t0 = time.time()
         if a.deadline:
             self.cfg.hard_stop = self.t0 + (a.deadline + config.ROUND_GRACE_MIN) * 60
@@ -367,6 +367,8 @@ def main(argv=None, *, prog=None) -> int:
                     help="без мутаций тестов: ни после стресса, ни вокруг генераторов гипотез")
     ap.add_argument("--mutate-time", type=float, default=config.DEFAULT_MUTATE_TIME,
                     help="секунд мутаций на задачу после стресса")
+    ap.add_argument("--no-shrink", action="store_true",
+                    help="без подмены констант неправильного решения перед первым раундом")
     ap.add_argument("--no-cot", action="store_true")
     ap.add_argument("--no-experts", action="store_true")
     critic_group = ap.add_mutually_exclusive_group()

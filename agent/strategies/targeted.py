@@ -16,6 +16,7 @@ from agent.models import Hypothesis, HypResult
 from agent.services.executor import execute
 from agent.services.mutator import mutation_generator
 from agent.services.planner import route
+from agent.services.shrink import shrink_hint
 
 
 def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir: Path, cfg: Config,
@@ -32,7 +33,11 @@ def round_(j: Judge, k: str, rnd: int, memory: list[dict], broken: set, workdir:
         tokens += u.get("total_tokens", 0)
         (workdir / f"r{rnd}-oneshot.md").write_text(text, encoding="utf-8")
     else:
-        hyps, u, text = analyst(j, k, memory, cfg, f"analyst {base}")
+        hint_file = workdir / "shrink-hint.txt"
+        if cfg.shrink and not hint_file.exists():
+            hint_file.write_text(shrink_hint(j, k, workdir / "shrink", log=log), encoding="utf-8")
+        extra = hint_file.read_text(encoding="utf-8") if cfg.shrink and hint_file.exists() else ""
+        hyps, u, text = analyst(j, k, memory, cfg, f"analyst {base}", extra_signals=extra)
         tokens += u.get("total_tokens", 0)
         (workdir / f"r{rnd}-analyst.md").write_text(text, encoding="utf-8")
         if hyps:

@@ -82,14 +82,18 @@ def complete_hypothesis(h: Hypothesis) -> bool:
     required = (h.trigger, h.construction)
     return all(x and not x.lower().startswith("не указан") for x in required)
 
-def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tuple[list[Hypothesis], dict, str]:
+def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str,
+            extra_signals: str = "") -> tuple[list[Hypothesis], dict, str]:
     mem = prompts.MEMORY.format(items=format_memory(memory, j.tl)) if memory else ""
-    prompt = prompts.ANALYST.format(**context(j, k), memory=mem, n_hyp=cfg.n_hyp,
+    ctx = context(j, k)
+    if extra_signals:  # подмена констант нашла маленький контрпример: это сильнее синтаксических подсказок
+        ctx["signals"] = extra_signals + "\n" + ctx["signals"]
+    prompt = prompts.ANALYST.format(**ctx, memory=mem, n_hyp=cfg.n_hyp,
                                     reasoning=prompts.REASONING_COT if cfg.cot else prompts.REASONING_NONE)
     msgs = [{"role": "user", "content": prompt}]
     text, usage = llm.ask(msgs, max_tokens=ANALYST_TOKENS, tag=tag)
     hyps = parse_hypotheses(text, with_code=False)[: cfg.n_hyp]
-    if (not hyps or not any(complete_hypothesis(h) for h in hyps)) and usage.get("finish") == "length":
+    if (not hyps or not all(complete_hypothesis(h) for h in hyps)) and usage.get("finish") == "length":
         # Частичный структурированный ответ хуже отсутствующего: Writer иначе потратит много токенов на догадку.
         more = ("Предыдущий ответ обрезан или не содержит construction. Без рассуждений верни только полные "
                 "блоки (### Гипотеза, class, type, trigger, mechanism, construction, cost); каждый блок обязан "
@@ -100,7 +104,13 @@ def analyst(j: Judge, k: str, memory: list[dict], cfg: Config, tag: str) -> tupl
         text = text + "\n\n--- дозапрос ---\n" + text2
         repaired_hyps = parse_hypotheses(text2, with_code=False)[: cfg.n_hyp]
         if any(complete_hypothesis(h) for h in repaired_hyps):
-            hyps = repaired_hyps
+            # полные из первого ответа + полные из дозапроса (на финале обрывалась вторая гипотеза TLE)
+            keep = [h for h in hyps if complete_hypothesis(h)]
+            seen = {h.trigger.strip().lower() for h in keep}
+            keep += [h for h in repaired_hyps if complete_hypothesis(h) and h.trigger.strip().lower() not in seen]
+            hyps = keep[: cfg.n_hyp]
+            for i, h in enumerate(hyps, 1):
+                h.idx = i
     if not hyps:
         # При нарушенном формате сохраняем в памяти гипотезу для аварийного поиска.
         hyps = [Hypothesis(1, "logic", "WA", "аварийный поиск малого допустимого контрпримера")]
