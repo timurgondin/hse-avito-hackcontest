@@ -415,4 +415,4 @@ def main(argv=None, *, prog=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(prog="run.py"))  # одинаково с python -m agent на любом Python (3.14 меняет prog)

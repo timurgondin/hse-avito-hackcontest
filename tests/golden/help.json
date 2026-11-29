@@ -1,27 +1,94 @@
 {
   "baseline": {
+    "options": [
+      "--cot",
+      "--dry",
+      "--help",
+      "--max-tokens",
+      "--problems",
+      "--save",
+      "--tasks",
+      "--temperature",
+      "--workers",
+      "-h",
+      "-j"
+    ],
     "returncode": 0,
-    "stderr": "",
-    "stdout": "usage: PROGRAM [-h] [--problems PROBLEMS] [--tasks TASKS [TASKS ...]]\n                   [-j WORKERS] [--max-tokens MAX_TOKENS]\n                   [--temperature TEMPERATURE] [--cot] [--save] [--dry]\n\nБейзлайн: один запрос к LLM на пару\n\noptions:\n  -h, --help            show this help message and exit\n  --problems PROBLEMS\n  --tasks TASKS [TASKS ...]\n                        номера задач (по умолчанию все)\n  -j WORKERS, --workers WORKERS\n                        параллельных запросов к LLM\n  --max-tokens MAX_TOKENS\n  --temperature TEMPERATURE\n  --cot                 просить сначала объяснить ошибку\n  --save                сохранять взломы в problems/N/found/\n  --dry                 напечатать первый промпт и выйти\n"
+    "stderr": ""
   },
   "judge": {
+    "options": [
+      "--force",
+      "--found",
+      "--help",
+      "--json",
+      "--save",
+      "-h",
+      "-k"
+    ],
     "returncode": 0,
-    "stderr": "",
-    "stdout": "usage: PROGRAM [-h] [-k K [K ...]] [--save] [--force] [--found] [--json]\n                task [tests ...]\n\nСудья хак-контеста\n\npositional arguments:\n  task          папка задачи, например problems/4\n  tests         файлы тестов; '-' = прочитать тест из stdin\n\noptions:\n  -h, --help    show this help message and exit\n  -k K [K ...]  номера неправильных решений (по умолчанию все)\n  --save        сохранить взломы в found/\n  --force       перезаписывать found/ при --save\n  --found       перепроверить все found/N-K.in\n  --json        вывод JSON-строками\n"
+    "stderr": ""
   },
   "pack": {
+    "options": [
+      "--accepted-only",
+      "--help",
+      "--output",
+      "--problems",
+      "--tasks",
+      "-h",
+      "-o"
+    ],
     "returncode": 0,
-    "stderr": "",
-    "stdout": "usage: PROGRAM [-h] [-o OUTPUT] [--tasks TASKS [TASKS ...]]\n               [--problems PROBLEMS] [--accepted-only]\n               [out]\n\nСобрать found/*.in в zip\n\npositional arguments:\n  out                   имя архива (по умолчанию submit.zip)\n\noptions:\n  -h, --help            show this help message and exit\n  -o OUTPUT, --output OUTPUT\n                        имя архива\n  --tasks TASKS [TASKS ...]\n                        номера задач (по умолчанию все)\n  --problems PROBLEMS   папка задач (для финала своя)\n  --accepted-only       только тесты, засчитанные системой\n"
+    "stderr": ""
   },
   "run": {
+    "options": [
+      "--budget",
+      "--critic",
+      "--deadline",
+      "--fresh-memory",
+      "--help",
+      "--hyp",
+      "--mutate-time",
+      "--no-cot",
+      "--no-cross",
+      "--no-experts",
+      "--no-mutate",
+      "--no-repair",
+      "--no-save",
+      "--no-shrink",
+      "--no-stress",
+      "--oneshot",
+      "--pairs",
+      "--parallel",
+      "--problems",
+      "--repair-limit",
+      "--respec",
+      "--retry-found",
+      "--round-reserve",
+      "--rounds",
+      "--spec-reserve",
+      "--stress-tests",
+      "--stress-time",
+      "--submit",
+      "--tasks",
+      "--tests",
+      "--time",
+      "--total-budget",
+      "--workers",
+      "-h",
+      "-j"
+    ],
     "returncode": 0,
-    "stderr": "",
-    "stdout": "usage: PROGRAM [-h] [--problems PROBLEMS] [--tasks TASKS [TASKS ...]]\n              [--pairs N-K [N-K ...]] [--retry-found] [--fresh-memory]\n              [--rounds ROUNDS] [--hyp HYP] [--tests TESTS] [--time TIME]\n              [--stress-tests STRESS_TESTS] [--stress-time STRESS_TIME]\n              [--budget BUDGET] [--total-budget TOTAL_BUDGET]\n              [--round-reserve ROUND_RESERVE] [--spec-reserve SPEC_RESERVE]\n              [--parallel PARALLEL] [--deadline DEADLINE] [-j WORKERS]\n              [--no-stress] [--no-mutate] [--mutate-time MUTATE_TIME]\n              [--no-shrink] [--no-cot] [--no-experts] [--critic] [--no-repair]\n              [--repair-limit REPAIR_LIMIT] [--oneshot] [--respec]\n              [--no-cross] [--no-save] [--submit]\n\nАгент для поиска контртестов\n\noptions:\n  -h, --help            show this help message and exit\n  --problems PROBLEMS\n  --tasks TASKS [TASKS ...]\n                        номера задач (по умолчанию все)\n  --pairs N-K [N-K ...]\n                        атаковать только пары вида 1-5 3-2; без --tasks задачи\n                        выводятся из пар\n  --retry-found         повторно атаковать и accepted-тесты; rejected/unknown\n                        всегда считаются нерешёнными\n  --fresh-memory        начать LLM-рассуждение по выбранным парам заново, не\n                        удаляя старые логи\n  --rounds ROUNDS       раундов на пару (суммарно по всем запускам)\n  --hyp HYP             гипотез за раунд (для экономного прогона: 1)\n  --tests TESTS         seed на гипотезу\n  --time TIME           секунд на гипотезу\n  --stress-tests STRESS_TESTS\n  --stress-time STRESS_TIME\n                        секунд стресса на задачу\n  --budget BUDGET       токенов на задачу за запуск (0 = без лимита на задачу,\n                        только общий)\n  --total-budget TOTAL_BUDGET\n                        общий токенный бюджет текущего запуска (0 = без\n                        ограничения; по умолчанию 500 000)\n  --round-reserve ROUND_RESERVE\n                        консервативный резерв токенов на один LLM-раунд\n  --spec-reserve SPEC_RESERVE\n                        консервативный резерв токенов на одну некэшированную\n                        Spec-фазу\n  --parallel PARALLEL   задач одновременно\n  --deadline DEADLINE   минут от старта, после которых новые LLM-раунды не\n                        начинаются (0 = без ограничения); уже идущие раунды\n                        доигрываются, обычно за 1–3 минуты\n  -j WORKERS, --workers WORKERS\n                        потоков на прогон тестов (0 = ядра / число задач)\n  --no-stress\n  --no-mutate           без мутаций тестов: ни после стресса, ни вокруг\n                        генераторов гипотез\n  --mutate-time MUTATE_TIME\n                        секунд мутаций на задачу после стресса\n  --no-shrink           без подмены констант неправильного решения перед\n                        первым раундом\n  --no-cot\n  --no-experts\n  --critic              добавить проверку гипотез отдельным LLM-запросом\n                        (дороже)\n  --no-repair           не чинить генераторы по ошибке или слабому TLE\n  --repair-limit REPAIR_LIMIT\n                        максимум LLM-ремонтов генератора в одном раунде (по\n                        умолчанию 1)\n  --oneshot             Аналитик и Writer одним запросом\n  --respec              перегенерировать validator/gen/checker\n  --no-cross            не проверять тесты на других решениях задачи\n  --no-save             не писать в found/\n  --submit              отправлять новые тесты после фазы 0 и каждого раунда\n                        командой из SUBMIT_CMD\n"
+    "stderr": ""
   },
   "verdicts": {
+    "options": [
+      "--problems",
+      "-m"
+    ],
     "returncode": 1,
-    "stderr": "",
-    "stdout": "Вердикты тест-системы → problems/submission.json, found/ и лог runs/verdicts.jsonl.\n\n    python -m agent.verdicts ok 1-1 2-2 3-4        # «Удачный взлом»     → accepted\n    python -m agent.verdicts fail 3-3 3-5          # «Неудачный взлом»   → rejected, found/N-K.in → N-K.in.fail\n    python -m agent.verdicts invalid 4-2 7-4       # «Некорректный тест» → rejected, found/N-K.in → N-K.in.invalid\n    python -m agent.verdicts                       # сводка\n    python -m agent.verdicts --problems problems2 fail 1-2   # задачи финала: свой submission.json и found/\n\nОтвергнутый тест не попадёт в zip, а агент при следующем запуске атакует пару заново с чистой памятью.\nruns/verdicts.jsonl — точность нашего судьи относительно системы, данные для экспериментов.\n\n"
+    "stderr": ""
   }
 }

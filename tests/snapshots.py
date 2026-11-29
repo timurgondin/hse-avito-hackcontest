@@ -207,9 +207,10 @@ def helps(cwd: Path) -> dict:
     result = {}
     for name in ("run", "baseline", "judge", "pack", "verdicts"):
         p = cli(cwd, f"agent.{name}", "--help")
+        # Сравниваем набор флагов, а не текст: argparse 3.13+ иначе пишет «-j, --workers WORKERS» и переносит строки.
         result[name] = {
             "returncode": p.returncode,
-            "stdout": re.sub(r"(?m)^usage: \S+", "usage: PROGRAM", p.stdout),
+            "options": sorted(set(re.findall(r"(?<![\w-])--?[A-Za-z][\w-]*", p.stdout))),
             "stderr": p.stderr,
         }
     return result

@@ -126,7 +126,9 @@ def selfcheck(task: Path, multi: bool | None, vcode: str | None, ccode: str | No
                     why = "таймаут" if r.status == "TLE" else last_line(r.err or r.out) or f"код {r.code}"
                     vp.append(f"Валидатор отклонил пример {i} из условия, хотя он заведомо корректен:\n"
                               f"```\n{inp[:1500]}```\n"
-                              f"Причина: {why}")
+                              f"Причина: {why}. Если это свойство, которое задача просит проверить или вычислить "
+                              f"(ответ на примере может быть NO), убери его из валидатора: он проверяет только "
+                              f"ограничения входа")
             r = run([PYTHON, f.name], "", SPEC_CHECK_TIMEOUT, env=TOOL_ENV)
             if r.status == "OK":
                 vp.append("Валидатор принял пустой тест, значит он почти ничего не проверяет")
